@@ -275,7 +275,9 @@ async function buildPdfHtml(spec: ChatFileSpec): Promise<string> {
             const { marked } = await import("marked");
             const parsed = marked.parse(spec.content, { async: false }) as string;
             const DOMPurify = (await import("dompurify")).default;
-            return DOMPurify.sanitize(parsed, { USE_PROFILES: { html: true } });
+            // 外链图片会污染 canvas（CORS），导致导出 PDF 时 toDataURL 抛错；
+            // 文件内容以文字为主，直接去掉 <img> 最稳。
+            return DOMPurify.sanitize(parsed, { USE_PROFILES: { html: true } }).replace(/<img\b[^>]*>/gi, "");
         } catch {
             // 落回纯文本
         }
@@ -283,7 +285,7 @@ async function buildPdfHtml(spec: ChatFileSpec): Promise<string> {
     if (spec.ext === "html") {
         try {
             const DOMPurify = (await import("dompurify")).default;
-            return DOMPurify.sanitize(spec.content, { USE_PROFILES: { html: true } });
+            return DOMPurify.sanitize(spec.content, { USE_PROFILES: { html: true } }).replace(/<img\b[^>]*>/gi, "");
         } catch {
             // ignore
         }
