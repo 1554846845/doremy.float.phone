@@ -40,9 +40,9 @@ function extensionOf(name: string): string {
 
 /** 清洗文件名：去掉路径、非法字符、超长截断，并保证扩展名在白名单里。 */
 export function sanitizeChatFileName(rawName: string, declaredFormat?: string): { fileName: string; ext: ChatFileExt } {
-    let name = String(rawName || "").trim().replace(FORBIDDEN_NAME_CHARS, "");
-    // 模型偶尔会给出 ../x.md 或 C:\x.md，先取最后一段。
-    name = name.split(/[\\/]/).pop() || "";
+    // 先按路径取最后一段（模型偶尔会写 ../x.md 或 C:\x.md），再清非法字符。
+    let name = String(rawName || "").trim().split(/[\\/]/).pop() || "";
+    name = name.replace(FORBIDDEN_NAME_CHARS, "");
     name = name.replace(/^\.+/, "").replace(/\s+/g, " ").trim();
 
     let ext = normalizeChatFileExt(extensionOf(name) || declaredFormat || "txt");
