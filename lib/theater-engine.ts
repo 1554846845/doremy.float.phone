@@ -223,16 +223,14 @@ export async function streamTheaterChapter(
     const requestedLength = parseRequestedLength(`${record.premise}\n${extraPremise}`);
     const messages = buildMessages(record, character.name, persona, userName, worldBookText, memoryText, chapterIndex, extraPremise, requestedLength);
 
-    // 单次只请求 4096 token（多数中转都允许），长文靠多轮续写拼起来，
-    // 避免个别接口拒绝过大的 max_tokens 直接报错。
-    const maxTokens = requestedLength ? 4096 : undefined;
+    // 不在请求里强制 max_tokens：思维链模型会把额度先花在 reasoning 上，
+    // 强制 4096 可能导致正文为空。长文靠多轮续写拼起来。
 
     const requestOptions = {
         appId: "chat",
         appTags: ["chat"],
         signal: options.signal,
         requestTimeoutMs: 180_000,
-        ...(maxTokens ? { maxTokens } : {}),
     };
     const callbacks = {
         onDelta: (text: string) => options.onDelta?.(text),
