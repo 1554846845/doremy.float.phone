@@ -5,6 +5,7 @@
 import { kvGet, kvSet } from "./kv-db";
 
 export type TheaterTone = "warm" | "sweet" | "angst" | "auto";
+export type TheaterStyle = "auto" | "restrained" | "delicate" | "cinematic";
 export type TheaterPerson = "auto" | "third" | "first_char" | "first_user";
 
 export type TheaterChapter = {
@@ -27,6 +28,7 @@ export type TheaterRecord = {
     premise: string;
     tone: TheaterTone;
     person: TheaterPerson;
+    style: TheaterStyle;
     memoryLinked: boolean;
     chapters: TheaterChapter[];
     createdAt: string;
@@ -85,6 +87,13 @@ export const THEATER_TONE_LABELS: Record<TheaterTone, string> = {
     auto: "随它",
 };
 
+export const THEATER_STYLE_LABELS: Record<TheaterStyle, string> = {
+    auto: "随梗",
+    restrained: "克制",
+    delicate: "细腻",
+    cinematic: "电影感",
+};
+
 export const THEATER_PERSON_LABELS: Record<TheaterPerson, string> = {
     auto: "随梗",
     third: "第三人称",
@@ -126,6 +135,7 @@ export function loadTheaterRecord(id: string): TheaterRecord | null {
     const record = parseJson<TheaterRecord | null>(kvGet(`${ITEM_PREFIX}${id}`), null);
     if (!record || !record.id) return null;
     if (!Array.isArray(record.chapters)) record.chapters = [];
+    if (!record.style) record.style = "auto";
     return record;
 }
 
@@ -165,6 +175,7 @@ export function createTheaterRecord(input: {
     premise: string;
     tone: TheaterTone;
     person: TheaterPerson;
+    style: TheaterStyle;
     memoryLinked: boolean;
     title?: string;
 }): TheaterRecord {
@@ -178,6 +189,7 @@ export function createTheaterRecord(input: {
         premise: input.premise,
         tone: input.tone,
         person: input.person,
+        style: input.style || "auto",
         memoryLinked: input.memoryLinked,
         chapters: [],
         createdAt: now,

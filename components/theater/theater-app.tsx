@@ -18,8 +18,10 @@ import {
     saveTheaterPromptLibrary,
     updateTheaterTitle,
     THEATER_PERSON_LABELS,
+    THEATER_STYLE_LABELS,
     THEATER_TONE_LABELS,
     type TheaterPerson,
+    type TheaterStyle,
     type TheaterReaderPrefs,
     type TheaterRecord,
     type TheaterSummary,
@@ -31,6 +33,7 @@ type View = "list" | "compose" | "reader";
 
 const TONES: TheaterTone[] = ["warm", "sweet", "angst", "auto"];
 const PERSONS: TheaterPerson[] = ["auto", "third", "first_char", "first_user"];
+const STYLES: TheaterStyle[] = ["auto", "restrained", "delicate", "cinematic"];
 
 function formatTime(value: string): string {
     const date = new Date(value);
@@ -57,6 +60,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [premise, setPremise] = useState("");
     const [tone, setTone] = useState<TheaterTone>("auto");
     const [person, setPerson] = useState<TheaterPerson>("auto");
+    const [style, setStyle] = useState<TheaterStyle>("auto");
     const [memoryLinked, setMemoryLinked] = useState(true);
 
     const [active, setActive] = useState<TheaterRecord | null>(null);
@@ -146,10 +150,11 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             premise: premise.trim(),
             tone,
             person,
+            style,
             memoryLinked,
         });
         void startGenerate(record, 0);
-    }, [memoryLinked, person, premise, selectedCharacter, startGenerate, tone]);
+    }, [memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
 
     const handleContinue = useCallback(() => {
         if (!active || generating) return;
@@ -375,6 +380,22 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                                     onClick={() => setPerson(item)}
                                 >
                                     {THEATER_PERSON_LABELS[item]}
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>文风</h3><span>Style</span></div>
+                        <div className={styles.chips}>
+                            {STYLES.map((item) => (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    className={`${styles.chip} ${style === item ? styles.chipActive : ""}`}
+                                    onClick={() => setStyle(item)}
+                                >
+                                    {THEATER_STYLE_LABELS[item]}
                                 </button>
                             ))}
                         </div>

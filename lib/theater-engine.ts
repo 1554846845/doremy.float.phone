@@ -17,7 +17,7 @@ import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { ChatEngineError, sendLLMRequest, sendLLMStreamRequest } from "./chat-engine";
 import type { Character } from "./character-types";
 import type { ApiConfig, PresetConfig } from "./settings-types";
-import type { TheaterPerson, TheaterRecord, TheaterTone } from "./theater-storage";
+import type { TheaterPerson, TheaterRecord, TheaterStyle, TheaterTone } from "./theater-storage";
 
 const MAX_WORLD_BOOK_CHARS = 6000;
 const MAX_PREVIOUS_CHAPTER_CHARS = 1600;
@@ -46,6 +46,23 @@ export function parseRequestedLength(text: string): number | null {
     }
     return null;
 }
+
+const STYLE_PROMPTS: Record<TheaterStyle, string> = {
+    auto: "按梗的气质选择叙述方式，默认克制、具体、少形容词。",
+    restrained: "白描、克制：短句为主，少用形容词和比喻，情绪藏在动作、停顿和物件里，不替读者总结感受。",
+    delicate: "细腻：重视感官细节（声音、光线、触感、气味）与心理层次，但每处细节都要推进关系或情绪，不堆砌。",
+    cinematic: "电影感：像写分镜，重视画面调度、空间关系与留白；场景切换干脆，对白短，动作有镜头感。",
+};
+
+const ANTI_AI_STYLE = [
+    "文笔要求（优先级高于情节套路）：",
+    "- 写具体，不写抽象：用可看见、可听见的动作和细节代替“心中五味杂陈”“仿佛整个世界都安静了”这类 AI 腔。",
+    "- 少用形容词和副词堆叠；一个段落里不要连续三个比喻。",
+    "- 对白口语化、有停顿、有潜台词；不要每个人都像在演讲。",
+    "- 不写总结句、不写“这一刻他明白了……”式的点题；把判断留给读者。",
+    "- 避免“不禁”“微微一颤”“眼底闪过一丝”等高频套话；同一段不重复使用同一句式。",
+    "- 段落长短交替，节奏有张有弛；每 300—500 字要有一个具体事件推进。",
+].join("\n");
 
 const TONE_PROMPTS: Record<TheaterTone, string> = {    warm: "温馨治愈：克制、有生活气，重在陪伴感，不要刻意煽情。",
     sweet: "甜：暧昧与心动，细节取胜，不要油腻、不要土味情话。",
@@ -146,6 +163,8 @@ function buildMessages(
         record.memoryLinked ? "记忆互通：开启（可以使用角色的核心/长期记忆）" : "记忆互通：关闭（只根据人设与这个世界已写的内容）",
         "",
         "# 写作要求",
+        `文风：${STYLE_PROMPTS[record.style] || STYLE_PROMPTS.auto}`,
+        ANTI_AI_STYLE,
         "- 直接输出正文，不要标题、不要大纲、不要解释你在写什么。",
         "- 对白用「」，心理活动用 *…*，场景切换单独一行用【】。",
         requestedLength
@@ -220,17 +239,33 @@ export async function streamTheaterChapter(
         onReasoningDelta: (text: string) => options.onReasoning?.(text),
     };
 
-    const first = await sendLLMStreamRequest(
-        config,
-        preset,
-        messages as Parameters<typeof sendLLMStreamRequest>[2],
-        [],
-        { characterName: character.name, userName },
-        requestOptions,
-        callbacks,
-    );
-    let text = String(first?.content || "").trim();
-    if (!text) throw new ChatEngineError("模型没有返回正文，请重试一次。");
+    let text = "";
+    try {
+        const first = await sendLLMStreamRequest(
+            config,
+            preset,
+            messages as Parameters<typeof sendLLMStreamRequest>[2],
+            [],
+            { characterName: character.name, userName },
+            requestOptions,
+            callbacks,
+        );
+        text = String(first?.content || "").trim();
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // 有的中转对“流式”支持不完整（只回一个空 delta），退化成整段请求再试一次。
+        if (!/没有解析到文本增量|流式响应没有|没有返回正文/.test(message)) throw error;
+        const fallback = await sendLLMRequest(
+            config,
+            preset,
+            messages as Parameters<typeof sendLLMRequest>[2],
+            [],
+            { characterName: character.name, userName },
+            { appId: "chat", appTags: ["chat"], signal: options.signal, requestTimeoutMs: 180_000 },
+        );
+        text = String(fallback || "").trim();
+    }
+    if (!text) throw new ChatEngineError("模型没有返回正文。请在设置里换一个支持流式的模型，或稍后重试。");
 
     // 用户明确要长文时，模型经常写到一半就收尾。这里按目标字数自动续 1–2 次，
     // 每次都从最后一句接着写，不重复前文。
@@ -250,16 +285,22 @@ export async function streamTheaterChapter(
                     ].join("\n"),
                 },
             ];
-            const more = await sendLLMStreamRequest(
-                config,
-                preset,
-                continueMessages as Parameters<typeof sendLLMStreamRequest>[2],
-                [],
-                { characterName: character.name, userName },
-                requestOptions,
-                callbacks,
-            );
-            const piece = String(more?.content || "").trim();
+            let piece = "";
+            try {
+                const more = await sendLLMStreamRequest(
+                    config,
+                    preset,
+                    continueMessages as Parameters<typeof sendLLMStreamRequest>[2],
+                    [],
+                    { characterName: character.name, userName },
+                    requestOptions,
+                    callbacks,
+                );
+                piece = String(more?.content || "").trim();
+            } catch {
+                // 续写失败就保留已经写出来的部分，不能再把整章丢掉。
+                break;
+            }
             if (piece.length < 80) break;
             text = `${text.trimEnd()}\n\n${piece}`;
         }
