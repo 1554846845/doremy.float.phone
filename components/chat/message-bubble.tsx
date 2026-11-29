@@ -34,6 +34,7 @@ import { toCustomAppIconId } from "@/lib/custom-app-types";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { CHAT_PLUGIN_SLOTS_CHANGED_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
+import { GeneratedFileBubble } from "./generated-file-bubble";
 
 interface MessageBubbleProps {
     msg: ChatMessage;
@@ -121,7 +122,9 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "music_share":
             return <MusicShareBubble msg={msg} onPlay={onMusicPlay} />;
         case "media_file":
-            return <MediaFileBubble msg={msg} onUpdate={onUpdate} characterId={characterId} />;
+            return msg.mediaData?.generatedByAI
+                ? <GeneratedFileBubble msg={msg} />
+                : <MediaFileBubble msg={msg} onUpdate={onUpdate} characterId={characterId} />;
         case "xiaohongshu_note_share":
             return <XiaohongshuShareBubble msg={msg} />;
         case "audio":

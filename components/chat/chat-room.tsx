@@ -9,6 +9,7 @@ import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle
 import { storeMediaBase64 } from "@/lib/media-cache-storage";
 import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar, resolveSessionCharacterId } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
+import { materializeChatFileParts } from "@/lib/chat-file/materialize";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
@@ -2706,7 +2707,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             if (isGroupMuted(session, r.characterId)) continue;
             const responseBatchId = createResponseBatchId();
             const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, getCurrentStateForCharacter(r.characterId));
-            const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(rawParts, r.characterId));
+            const { parts: materializedParts } = await materializeChatFileParts(rawParts);
+            const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(materializedParts, r.characterId));
             let attachedState = false;
             let savedAnyPart = false;
             for (const part of parts) {
@@ -2827,6 +2829,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     role: "assistant",
                     content: part.content,
                     mediaType: part.mediaType,
+                    mediaUrl: part.mediaUrl,
                     mediaData: part.mediaData,
                     responseBatchId,
                     rawResponseText: r.responseText,
@@ -3131,7 +3134,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 }));
             }
         }
-        const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(rawParts));
+        const { parts: materializedParts } = await materializeChatFileParts(rawParts);
+        const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(materializedParts));
         throwIfGenerationStopped(options);
 
         // Detect call triggers and AI media actions, filter them out
@@ -3239,6 +3243,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 role: "assistant",
                 content: part.content,
                 mediaType,
+                mediaUrl: part.mediaUrl,
                 mediaData: part.mediaData,
                 responseBatchId,
                 rawResponseText,
@@ -4039,7 +4044,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                         const editableResponseText = senderInfo.editableResponseText || `[${senderInfo.characterName}]: ${cleanedEditableText}`;
                         const previousState = getLatestCharacterStateValues(senderInfo.characterId);
                         const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(text, previousState);
-                        const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(rawParts, senderInfo.characterId));
+                        const { parts: materializedParts } = await materializeChatFileParts(rawParts);
+                        const parts = filterDuplicateFocusDirectiveParts(session.id, stripInvalidStickerParts(materializedParts, senderInfo.characterId));
                         let attachedState = false;
                         let savedAnyPart = false;
                         for (const part of parts) {
@@ -4050,6 +4056,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                 role: "assistant",
                                 content: part.content,
                                 mediaType: part.mediaType,
+                                mediaUrl: part.mediaUrl,
                                 mediaData: part.mediaData,
                                 responseBatchId,
                                 rawResponseText,
@@ -5081,7 +5088,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         setActiveMessageId(null);
     };
 
-    const handleEditResponseSave = () => {
+    const handleEditResponseSave = async () => {
         if (!editingResponseContent.trim()) {
             setEditingResponseBatchId(null);
             setEditingResponseRoundId(null);
@@ -5144,7 +5151,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             for (const segment of segments) {
                 const responseBatchId = createResponseBatchId();
                 const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(segment.responseText, getCurrentStateForCharacter(segment.characterId));
-                const parts = stripInvalidStickerParts(rawParts, segment.characterId);
+                const { parts: materializedParts } = await materializeChatFileParts(rawParts);
+                const parts = stripInvalidStickerParts(materializedParts, segment.characterId);
                 const normalizedParts = normalizeEditedAssistantParts(parts, segment.characterName, {
                     omitHandledFinancialActions: true,
                 });
@@ -5242,7 +5250,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             : getLatestCharacterStateValues(resolveSessionCharacterId(session) || "", stateCutoff ? { before: stateCutoff } : undefined);
 
         const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(editedResponseContent, previousState);
-        const parts = stripInvalidStickerParts(rawParts);
+        const { parts: materializedParts } = await materializeChatFileParts(rawParts);
+        const parts = stripInvalidStickerParts(materializedParts);
         const normalizedParts = normalizeEditedAssistantParts(parts);
         if (normalizedParts.length === 0 && (statusPanel || innerMonologue)) {
             normalizedParts.push({ content: "" });

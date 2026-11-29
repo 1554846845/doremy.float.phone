@@ -160,6 +160,7 @@ export type ChatMessage = {
         | "system_instruction"
         | "group_admin_notice"
         | "media_file"
+        | "chat_file"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
     /**
      * 消息来源。call = 通话屏产生的消息（通话中的对话轮、用户从通话界面发的）。
@@ -283,6 +284,16 @@ export type ChatMessage = {
         meetingInviteStorySessionId?: string;
         fileType?: "audio" | "image" | "video" | "file";
         fileName?: string;
+        /** 文件扩展名（不含点），AI 生成文件时写入，供气泡选图标与预览分流。 */
+        fileExt?: string;
+        /** 文件 MIME，AI 生成文件时写入。 */
+        mimeType?: string;
+        /** true = 由角色按文件契约生成的文件消息（区别于用户上传）。 */
+        generatedByAI?: boolean;
+        /** 解析阶段的临时字段：文件正文，物化后会被清空，不应落库。 */
+        chatFileContent?: string;
+        /** 解析阶段的临时字段：AI 在标签里声明的格式。 */
+        chatFileFormat?: string;
         fileDuration?: number;
         /** 可读文档发送时抽取的文本，供角色读取和气泡内预览；二进制/不支持格式为空。 */
         fileText?: string;

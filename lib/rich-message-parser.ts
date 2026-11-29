@@ -12,6 +12,7 @@
 import type { ChatMessage } from "./chat-storage";
 import type { StateValue } from "./chat-storage";
 import { parseStateValues, mergeStateValues } from "./state-value-parser";
+import { CHAT_FILE_TOKEN_PREFIX, extractChatFileBlocks, splitByChatFileTokens } from "./chat-file/parse";
 import { stripActionShells } from "./action-parser";
 import { stripTextToolDirectives } from "./text-tool-protocol";
 import {
@@ -28,6 +29,8 @@ export interface ParsedMessagePart {
     content: string;
     mediaType?: ChatMessage["mediaType"];
     mediaData?: ChatMessage["mediaData"];
+    /** 存储引用（media-store://…）；仅文件 part 在物化后使用。 */
+    mediaUrl?: string;
 }
 
 export interface ParsedAIResponse {
@@ -672,6 +675,14 @@ function parseSegment(segment: string, parts: ParsedMessagePart[]) {
 // ── Main parser ──────────────────────────────────────────
 
 export function parseAIResponse(rawText: string, previousState: StateValue[]): ParsedAIResponse {
+    // 0. 先摘出 <chat_file> 块：文件正文里可能有 [状态栏]、```html、竖线表格，
+    //    必须在任何富媒体/HTML 保护逻辑之前抽走，只留占位符。
+    const fileExtraction = extractChatFileBlocks(rawText);
+    const chatFileSpecs = fileExtraction.specs;
+    rawText = fileExtraction.cleaned;
+    if (fileExtraction.warnings.length > 0) {
+        console.warn("[chat-file] 解析告警", fileExtraction.warnings);
+    }
     const acceptedAvatarRecommendation = /[\[【]\s*接受头像推荐\s*[\]】]/.test(rawText);
     const declinedAvatarRecommendation = /[\[【]\s*拒绝头像推荐\s*[\]】]/.test(rawText);
     const characterRemarkMatch = rawText.match(/[\[【]\s*(?:给用户备注|给你备注|用户备注)\s*[：:]\s*([^\]】\n]{1,40})\s*[\]】]/);
@@ -745,6 +756,36 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     const parts: ParsedMessagePart[] = [];
     for (const seg of segments) {
         parseSegment(seg, parts);
+    }
+    // 5. 把占位符还原成文件 part，保持它们在原文里的先后顺序。
+    if (chatFileSpecs.length > 0) {
+        const expanded: ParsedMessagePart[] = [];
+        for (const part of parts) {
+            if (part.mediaType || !part.content.includes(CHAT_FILE_TOKEN_PREFIX)) {
+                expanded.push(part);
+                continue;
+            }
+            for (const chunk of splitByChatFileTokens(part.content)) {
+                if (chunk.kind === "text") {
+                    if (chunk.value.trim()) expanded.push({ content: chunk.value });
+                    continue;
+                }
+                const spec = chatFileSpecs[chunk.index];
+                if (!spec) continue;
+                expanded.push({
+                    content: "",
+                    mediaType: "chat_file",
+                    mediaData: {
+                        fileName: spec.fileName,
+                        fileExt: spec.ext,
+                        chatFileContent: spec.content,
+                        chatFileFormat: spec.format,
+                    },
+                });
+            }
+        }
+        parts.length = 0;
+        parts.push(...expanded);
     }
     if (meetingInvite.raw) {
         parts.push({

@@ -68,6 +68,8 @@ import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { buildMemoryVaultPromptBlock } from "./memory-vault/injector";
+import { CHAT_FILE_SEND_CONTRACT } from "./chat-file/prompt";
+import { isChatFileSendEnabled } from "./chat-file/settings";
 import { maybeRunSummarization } from "./memory-summarizer";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
@@ -1947,6 +1949,25 @@ export async function buildChatPromptMessages(
             ...preset,
             prompts: [...(preset.prompts ?? []).filter(item => item.identifier !== "memo_behavior"), memoPrompt],
             prompt_order: [...(preset.prompt_order ?? []).filter(item => item.identifier !== "memo_behavior"), { identifier: "memo_behavior", enabled: true }],
+        };
+    }
+    // 文件发送契约：独立注入，不依赖用户当前预设是否内置；开关默认开启。
+    if (preset && isChatFileSendEnabled() && resolvedAppId === "chat" && !isOfflineMode) {
+        const filePrompt = {
+            identifier: "chat_file_send_contract",
+            name: "▸ 文件发送规则",
+            role: "system" as const,
+            content: CHAT_FILE_SEND_CONTRACT,
+            injection_position: 0,
+            injection_depth: 0,
+            enabled: true,
+            // 只管聊天场景；标签必须全部命中 appTags，所以这里不要加自定义标签。
+            tags: ["chat"],
+        };
+        preset = {
+            ...preset,
+            prompts: [...(preset.prompts ?? []).filter(item => item.identifier !== "chat_file_send_contract"), filePrompt],
+            prompt_order: [...(preset.prompt_order ?? []).filter(item => item.identifier !== "chat_file_send_contract"), { identifier: "chat_file_send_contract", enabled: true }],
         };
     }
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
