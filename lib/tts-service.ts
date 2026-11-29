@@ -2,6 +2,7 @@
 
 import type { VoiceApiConfig, ContentAppId } from "./settings-types";
 import { loadVoiceConfigs, loadBindingConfig, resolveBinding } from "./settings-storage";
+import { loadCharacters } from "./character-storage";
 
 export type VoiceApiConfigResolved = VoiceApiConfig;
 
@@ -15,7 +16,60 @@ export function resolveVoiceConfig(characterId: string, appId?: ContentAppId): V
     if (!slot.voiceConfigId) return null;
 
     const configs = loadVoiceConfigs();
-    return configs.find(c => c.id === slot.voiceConfigId) || null;
+    const config = configs.find(c => c.id === slot.voiceConfigId);
+    if (!config) return null;
+    // 语音语言是角色级设置：附在解析结果上，不写回共享的语音配置。
+    const character = loadCharacters().find(c => c.id === characterId);
+    return { ...config, voiceLanguage: character?.voiceLanguage || "auto", voiceCharacterId: characterId };
+}
+
+const VOICE_TRANSLATION_CACHE = new Map<string, string>();
+
+/** 把中文台词翻成目标语言再送去 TTS；同一句话只翻一次。 */
+async function localizeForVoice(text: string, language: "ja" | "en", characterId?: string): Promise<string> {
+    const source = text.trim();
+    if (!source) return text;
+    const hasKana = /[\u3040-\u30ff]/.test(source);
+    const hasHan = /[\u4e00-\u9fff]/.test(source);
+    if (language === "ja" && hasKana) return text;
+    if (language === "en" && !hasHan) return text;
+
+    const cacheKey = `${language}:${source}`;
+    const cached = VOICE_TRANSLATION_CACHE.get(cacheKey);
+    if (cached) return cached;
+
+    try {
+        const [{ loadApiConfigs, loadPresets }, { sendLLMRequest }] = await Promise.all([
+            import("./settings-storage"),
+            import("./chat-engine"),
+        ]);
+        const configs = loadApiConfigs();
+        if (configs.length === 0) return text;
+        const bindings = loadBindingConfig();
+        const slot = resolveBinding(bindings, characterId, "chat");
+        const apiConfig = configs.find(item => item.id === slot.apiConfigId) || configs[0];
+        const presets = loadPresets();
+        const preset = presets.find(item => item.builtIn) || presets[0] || null;
+        const target = language === "ja" ? "日语" : "英语";
+        const translated = await sendLLMRequest(
+            apiConfig,
+            preset,
+            [
+                { role: "system", content: `你是配音台本翻译。把用户提供的角色台词翻译成${target}，保留语气、停顿和口语感；只输出译文，不要引号、解释、罗马音或括号说明。` },
+                { role: "user", content: source },
+            ],
+            [],
+            {},
+            { appId: "chat", appTags: ["chat"], skipOutputRegex: true, requestTimeoutMs: 60_000 },
+        );
+        const result = String(translated || "").trim();
+        if (!result) return text;
+        if (VOICE_TRANSLATION_CACHE.size > 200) VOICE_TRANSLATION_CACHE.clear();
+        VOICE_TRANSLATION_CACHE.set(cacheKey, result);
+        return result;
+    } catch {
+        return text;
+    }
 }
 
 /**
@@ -34,25 +88,39 @@ export async function synthesizeSpeech(
     if (!text.trim()) return null;
 
     const provider = voiceConfig.provider;
+    const language = voiceConfig.voiceLanguage || "auto";
+    let speakText = text;
+    if (language === "ja" || language === "en") {
+        speakText = await localizeForVoice(text, language, voiceConfig.voiceCharacterId);
+    }
 
     if (provider === "Minimax") {
-        return synthesizeMinimax(text, voiceConfig, options?.emotion);
+        // Minimax 需要显式告诉它读什么语言；角色设了日语就强制 Japanese，
+        // 避免中文 languageBoost 把日文假名读成中文音。
+        const boosted = language === "ja"
+            ? { ...voiceConfig, languageBoost: "Japanese" }
+            : language === "en"
+                ? { ...voiceConfig, languageBoost: "English" }
+                : language === "zh"
+                    ? { ...voiceConfig, languageBoost: "Chinese" }
+                    : voiceConfig;
+        return synthesizeMinimax(speakText, boosted, options?.emotion);
     }
 
     if (provider === "OpenAI") {
-        return synthesizeOpenAI(text, voiceConfig);
+        return synthesizeOpenAI(speakText, voiceConfig);
     }
 
     if (provider === "ElevenLabs") {
-        return synthesizeElevenLabs(text, voiceConfig);
+        return synthesizeElevenLabs(speakText, voiceConfig);
     }
 
     if (provider === "FishAudio") {
-        return synthesizeFishAudio(text, voiceConfig);
+        return synthesizeFishAudio(speakText, voiceConfig);
     }
 
     if (provider === "MiMo") {
-        return synthesizeMiMo(text, voiceConfig);
+        return synthesizeMiMo(speakText, voiceConfig);
     }
 
     return null;

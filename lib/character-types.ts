@@ -7,6 +7,8 @@ export type Character = {
   briefPersonaUpdatedAt?: string; // 简介生成时间；早于 updatedAt 时编辑器提示「设定已更新，建议重新生成」
   wechatID?: string;     // 手机号格式的微信号
   personality?: string;    // 角色性格
+  /** 仅影响 TTS 朗读：auto 跟随文本，zh/ja/en 朗读前翻译成对应语言；聊天文字不受影响 */
+  voiceLanguage?: "auto" | "zh" | "ja" | "en";
   timeZone?: string;       // IANA 时区，例如 America/New_York；空值表示跟随系统时间
   tags?: string[];
   createdAt: string;

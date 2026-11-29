@@ -1883,6 +1883,7 @@ function CharArchiveView({
   const [name, setName] = useState(char.name || "");
   const [persona, setPersona] = useState(char.persona || "");
   const [personality, setPersonality] = useState(char.personality || "");
+  const [voiceLanguage, setVoiceLanguage] = useState<"auto" | "zh" | "ja" | "en">(char.voiceLanguage || "auto");
   const [briefPersona, setBriefPersona] = useState(char.briefPersona || "");
   const [briefBusy, setBriefBusy] = useState(false);
   const [briefError, setBriefError] = useState("");
@@ -2067,6 +2068,7 @@ function CharArchiveView({
         name: name.trim() || char.name || "UNNAMED",
         persona,
         personality: personality.trim() || undefined,
+        voiceLanguage: voiceLanguage === "auto" ? undefined : voiceLanguage,
         briefPersona: trimmedBrief || undefined,
         // 简介变动才刷新时间戳；未动则保留原值（供「设定已更新」过期提示判断）
         briefPersonaUpdatedAt: trimmedBrief
@@ -2506,6 +2508,29 @@ function CharArchiveView({
               ) : (
                 <p className="char-archive-p whitespace-pre-wrap break-words">{personality}</p>
               )}
+            </div>
+          )}
+
+          {/* 语音语言：只影响 TTS 朗读，聊天文字保持原语言 */}
+          {isEditing && (
+            <div className="char-log-entry mb-4 border-t border-dashed border-[#999] pt-3">
+              <div className="char-log-entry-header">
+                <span>VOICE LANGUAGE / 语音语言</span>
+              </div>
+              <p className="ts-10 opacity-60 mt-1">
+                只影响朗读与通话语音：聊天里照常打中文，语音会先翻译成所选语言再读。
+              </p>
+              <select
+                value={voiceLanguage}
+                onChange={(event) => setVoiceLanguage(event.target.value as "auto" | "zh" | "ja" | "en")}
+                className="ui-select mt-2"
+                style={{ width: "100%" }}
+              >
+                <option value="auto">跟随文本（默认）</option>
+                <option value="zh">中文朗读</option>
+                <option value="ja">日本語朗读</option>
+                <option value="en">English 朗读</option>
+              </select>
             </div>
           )}
 

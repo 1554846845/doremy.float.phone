@@ -176,6 +176,10 @@ export type VoiceApiConfig = {
     sttModel?: string;
     defaultVoice: string;
     languageBoost?: string;
+    /** 角色级语音语言（由 resolveVoiceConfig 注入，不落盘到语音配置） */
+    voiceLanguage?: "auto" | "zh" | "ja" | "en";
+    /** 由 resolveVoiceConfig 注入，用于翻译时按角色绑定解析 API */
+    voiceCharacterId?: string;
     /** Minimax voice_setting.speed. Missing values keep the legacy 1.0x behavior. */
     speechSpeed?: number;
     /** Minimax voice_setting.pitch（半音，±12）。缺省保持旧行为（0，原声）。 */
