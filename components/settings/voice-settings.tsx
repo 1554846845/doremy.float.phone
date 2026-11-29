@@ -961,22 +961,27 @@ export function VoiceSettings() {
                                                         (() => {
                                                             const options = voiceOptionsForConfig(config, fetchedVoices);
                                                             return (
-                                                                <select
-                                                                    value={options.some(v => v.id === config.defaultVoice) ? config.defaultVoice : "__manual__"}
-                                                                    onChange={(e) => {
-                                                                        if (e.target.value === "__manual__") {
-                                                                            setManualVoiceIds(prev => ({ ...prev, [config.id]: true }));
-                                                                            return;
-                                                                        }
-                                                                        updateConfig(config.id, { defaultVoice: e.target.value });
-                                                                    }}
-                                                                    className="ui-select flex-1"
-                                                                >
-                                                                    {options.map(v => (
-                                                                        <option key={v.id} value={v.id}>{v.name}</option>
-                                                                    ))}
-                                                                    <option value="__manual__">手动输入...</option>
-                                                                </select>
+                                                                <>
+                                                                    <select
+                                                                        value={options.some(v => v.id === config.defaultVoice) ? config.defaultVoice : ""}
+                                                                        onChange={(e) => updateConfig(config.id, { defaultVoice: e.target.value })}
+                                                                        className="ui-select flex-1"
+                                                                    >
+                                                                        {!options.some(v => v.id === config.defaultVoice) && <option value="">当前为自定义音色</option>}
+                                                                        {options.map(v => (
+                                                                            <option key={v.id} value={v.id}>{v.name}</option>
+                                                                        ))}
+                                                                    </select>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setManualVoiceIds(prev => ({ ...prev, [config.id]: true }))}
+                                                                        className="ui-icon-btn"
+                                                                        aria-label="手动输入 Voice ID"
+                                                                        title="手动输入 Voice ID"
+                                                                    >
+                                                                        <FileEdit size={20} />
+                                                                    </button>
+                                                                </>
                                                             );
                                                         })()
                                                     )}
