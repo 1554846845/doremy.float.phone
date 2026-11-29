@@ -109,16 +109,18 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 },
             });
             let saved = appendTheaterChapter(record, text, { premise: extraPremise.trim() || undefined });
-            if (index === 0) {
-                // 第一幕完成后按剧情起标题；失败就保留梗的开头做标题。
-                try {
-                    const title = await generateTheaterTitle(saved, text);
-                    saved = updateTheaterTitle(saved, title);
-                } catch { /* 起名失败不影响正文 */ }
-            }
             setActive(saved);
             setChapterIndex(saved.chapters.length - 1);
             setStreamingText("");
+            setGenerating(false);
+            if (index === 0) {
+                // 第一幕先落库显示，再异步起标题；起名失败不影响正文。
+                try {
+                    const title = await generateTheaterTitle(saved, text);
+                    saved = updateTheaterTitle(saved, title);
+                    setActive(saved);
+                } catch { /* ignore */ }
+            }
             refresh();
         } catch (err) {
             if (controller.signal.aborted) return;

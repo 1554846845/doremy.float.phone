@@ -21,7 +21,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: calc(18px + var(--safe-area-top, env(safe-area-inset-top, 0px))) 18px 8px;
+    padding: calc(18px + max(var(--safe-area-top, 0px), 26px)) 18px 8px;
 }
 
 .headerTitle {
@@ -475,7 +475,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: calc(14px + var(--safe-area-top, env(safe-area-inset-top, 0px))) 14px 8px;
+    padding: calc(14px + max(var(--safe-area-top, 0px), 26px)) 14px 8px;
     border-bottom: 1px solid var(--th-line);
 }
 
