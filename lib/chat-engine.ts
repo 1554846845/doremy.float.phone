@@ -76,6 +76,7 @@ import { parseActionTags, dispatchActions } from "./action-parser";
 import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./tool-storage";
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, resolveToolCallDisplayName } from "./tool-executor";
+import { compactToolResultText } from "./tool-result-compact";
 import type { ToolCall, ToolResult } from "./tool-executor";
 import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
 import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-directives";
@@ -887,6 +888,8 @@ export async function sendLLMStreamRequest(
         followUpCount?: number;
         debugSessionId?: string;
         signal?: AbortSignal;
+        /** 单次请求超时（毫秒）；工具结果回传后的续写用更短的超时，避免一等就是 500 秒 */
+        requestTimeoutMs?: number;
     },
     callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<ChatCompletionStreamResult> {
@@ -905,7 +908,7 @@ export async function sendLLMStreamRequest(
     const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const llmAbort = new AbortController();
-    const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
+    const llmTimeout = setTimeout(() => llmAbort.abort(), options?.requestTimeoutMs ?? 500_000);
     const detachExternalAbort = attachExternalAbort(llmAbort, options?.signal);
 
     try {
@@ -962,7 +965,7 @@ export async function sendLLMStreamRequest(
     } catch (error: unknown) {
         if (error instanceof DOMException && (error as DOMException).name === "AbortError") {
             if (options?.signal?.aborted) throw error;
-            throw new ChatEngineError("AI 流式回复超时（500秒），请重试。");
+            throw new ChatEngineError("AI 流式回复超时，请重试。");
         }
         if (error instanceof ChatEngineError) throw error;
         const detail = error instanceof Error ? error.message : String(error);
@@ -993,6 +996,8 @@ export async function sendLLMRequest(
         followUpCount?: number;
         debugSessionId?: string;
         signal?: AbortSignal;
+        /** 单次请求超时（毫秒）；工具结果回传后的续写用更短的超时 */
+        requestTimeoutMs?: number;
     },
 ): Promise<string> {
     const pluginPurpose = options?.appId ?? "chat";
@@ -1027,7 +1032,7 @@ export async function sendLLMRequest(
     console.log("[ChatEngine] Request:", requestDebugInfo);
 
     const llmAbort = new AbortController();
-    const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
+    const llmTimeout = setTimeout(() => llmAbort.abort(), options?.requestTimeoutMs ?? 500_000);
     const detachExternalAbort = attachExternalAbort(llmAbort, options?.signal);
 
     try {
@@ -1100,7 +1105,7 @@ export async function sendLLMRequest(
         );
     } catch (error: unknown) {
         if (error instanceof DOMException && (error as DOMException).name === "AbortError") {
-            throw new ChatEngineError("AI 回复超时（500秒），请重试。");
+            throw new ChatEngineError("AI 回复超时，请重试。");
         }
         if (error instanceof ChatEngineError) throw error;
         const detail = error instanceof Error ? error.message : String(error);
@@ -1175,6 +1180,45 @@ function finalizeStreamToolCalls(drafts: Map<number, StreamToolCallDraft>): { ca
     return { calls, truncatedNames };
 }
 
+// 工具结果回传后的续写：给更短的超时 + 有限次自动重试。
+// 背景：工具结果把请求体撑大后，中转/模型常见 503、429、流中断；原来一次失败就整轮
+// 报错或干等 500 秒。这里只在「本轮还没吐过字」时重试，避免前端看到重复内容。
+const FOLLOW_UP_TIMEOUT_MS = 120_000;
+const FOLLOW_UP_RETRY_ATTEMPTS = 3;
+
+function isRetryableFollowUpError(error: unknown): boolean {
+    if (error instanceof DOMException && error.name === "AbortError") return false;
+    const message = error instanceof Error ? error.message : String(error);
+    return /(?:^|[^\d])(429|500|502|503|504)(?:[^\d]|$)|network error|failed to fetch|fetch failed|econnreset|econnrefused|socket hang up|timed? ?out|超时/i.test(message);
+}
+
+async function runFollowUpRequest<T>(
+    run: () => Promise<T>,
+    options: {
+        attempts: number;
+        canRetry: () => boolean;
+        signal?: AbortSignal;
+        onRetry?: (attempt: number, error: unknown) => void;
+    },
+): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= options.attempts; attempt += 1) {
+        try {
+            return await run();
+        } catch (error) {
+            lastError = error;
+            const aborted = options.signal?.aborted === true
+                || (error instanceof DOMException && error.name === "AbortError");
+            if (aborted || attempt >= options.attempts || !options.canRetry() || !isRetryableFollowUpError(error)) {
+                throw error;
+            }
+            options.onRetry?.(attempt, error);
+            await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+        }
+    }
+    throw lastError;
+}
+
 export async function sendLLMToolStreamRequest(
     config: ApiConfig,
     preset: PresetConfig | null,
@@ -1188,6 +1232,8 @@ export async function sendLLMToolStreamRequest(
         followUpCount?: number;
         debugSessionId?: string;
         signal?: AbortSignal;
+        /** 单次请求超时（毫秒）；工具结果回传后的续写用更短的超时 */
+        requestTimeoutMs?: number;
         /** 单次最大输出 token：按调用覆盖预设值（工坊输出护栏用） */
         maxTokens?: number;
     },
@@ -1200,7 +1246,7 @@ export async function sendLLMToolStreamRequest(
     const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools, stream: true, maxTokens: options?.maxTokens });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools-stream", tools });
     const llmAbort = new AbortController();
-    const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
+    const llmTimeout = setTimeout(() => llmAbort.abort(), options?.requestTimeoutMs ?? 500_000);
     const detachExternalAbort = attachExternalAbort(llmAbort, options?.signal);
     let rawResponse = "";
     let content = "";
@@ -1320,7 +1366,7 @@ export async function sendLLMToolStreamRequest(
     } catch (error: unknown) {
         if (error instanceof DOMException && error.name === "AbortError") {
             if (options?.signal?.aborted) throw error;
-            throw new ChatEngineError("AI 原生动作流式回复超时（500秒），请重试。");
+            throw new ChatEngineError("AI 原生动作流式回复超时，请重试。");
         }
         if (error instanceof ChatEngineError) throw error;
         const detail = error instanceof Error ? error.message : String(error);
@@ -1346,6 +1392,8 @@ export async function sendLLMToolRequest(
         followUpCount?: number;
         debugSessionId?: string;
         signal?: AbortSignal;
+        /** 单次请求超时（毫秒）；工具结果回传后的续写用更短的超时 */
+        requestTimeoutMs?: number;
     },
 ): Promise<LLMToolRequestResult> {
     const pluginPurpose = options?.appId ?? "chat";
@@ -1354,7 +1402,7 @@ export async function sendLLMToolRequest(
     const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools", tools });
     const llmAbort = new AbortController();
-    const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
+    const llmTimeout = setTimeout(() => llmAbort.abort(), options?.requestTimeoutMs ?? 500_000);
     const detachExternalAbort = attachExternalAbort(llmAbort, options?.signal);
 
     try {
@@ -1430,7 +1478,7 @@ export async function sendLLMToolRequest(
     } catch (error: unknown) {
         if (error instanceof DOMException && error.name === "AbortError") {
             if (options?.signal?.aborted) throw error;
-            throw new ChatEngineError("AI 原生动作回复超时（500秒），请重试。");
+            throw new ChatEngineError("AI 原生动作回复超时，请重试。");
         }
         if (error instanceof ChatEngineError) throw error;
         const detail = error instanceof Error ? error.message : String(error);
@@ -1812,9 +1860,14 @@ export function buildNativeChatTools(enabledTools: EnabledTool[], expandedSource
 }
 
 export function formatNativeChatToolResult(result: ToolResult): string {
+    // 工具原始结果可能几十 KB（小红书详情：长签名图链 + 评论 JSON）。
+    // 原样回传会让下一轮请求体暴涨、首字延迟变长，甚至 503/超时。
+    const body = result.success
+        ? compactToolResultText(result.name, result.data || result.userNotice || "执行成功。")
+        : compactToolResultText(result.name, result.error || result.userNotice || "执行失败。", 2000);
     return [
         `<action_result name="${result.name}" success="${result.success ? "true" : "false"}">`,
-        result.success ? result.data || result.userNotice || "执行成功。" : result.error || result.userNotice || "执行失败。",
+        body,
         "</action_result>",
         "工具结果已经返回给你，不要重复你之前已经说过的内容，不要再次执行相同的动作。",
     ].join("\n");
@@ -2382,54 +2435,64 @@ async function generateNativeChatCompletion(
     const onlineThinkingTag = preset?.online_thinking_tag?.trim() || "thinking";
     for (let round = 0; round < maxToolRounds; round += 1) {
         let result: LLMToolRequestResult;
-        try {
+        const isFollowUpRound = round > 0;
+        let emittedThisRound = false;
+        const runRequestOnce = async (): Promise<LLMToolRequestResult> => {
+            emittedThisRound = false;
+            const requestOptions = {
+                appId: options?.appId ?? "chat",
+                appTags: requestAppTags,
+                followUpCount: options?.followUpCount,
+                debugSessionId: session.id,
+                signal: options?.signal,
+                ...(isFollowUpRound ? { requestTimeoutMs: FOLLOW_UP_TIMEOUT_MS } : {}),
+            };
             if (isSessionStreamingEnabled(session, true)) {
                 let streamReasoning = "";
-                result = await sendLLMToolStreamRequest(
+                return sendLLMToolStreamRequest(
                     config,
                     preset,
                     requestMessages,
                     nativeBundle.definitions,
                     regexes,
                     meta,
+                    requestOptions,
                     {
-                        appId: options?.appId ?? "chat",
-                        appTags: requestAppTags,
-                        followUpCount: options?.followUpCount,
-                        debugSessionId: session.id,
-                        signal: options?.signal,
-                    },
-                    {
-                        onDelta: (text) => callbacks?.onStreamDelta?.(text),
+                        onDelta: (text) => { emittedThisRound = true; callbacks?.onStreamDelta?.(text); },
                         // 流式下 onReasoningDelta 收到的是单段增量：本地累积后再喂 onReasoning，
                         // 保证下游拿到的是完整思维链（与整段请求的 onReasoning 语义一致）。
                         // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
                         onReasoningDelta: onlineThinkingEnabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
                     },
                 );
-            } else {
-                result = await sendLLMToolRequest(
-                    config,
-                    preset,
-                    requestMessages,
-                    nativeBundle.definitions,
-                    regexes,
-                    meta,
-                    {
-                        appId: options?.appId ?? "chat",
-                        appTags: requestAppTags,
-                        followUpCount: options?.followUpCount,
-                        debugSessionId: session.id,
-                        signal: options?.signal,
-                    },
-                );
             }
+            return sendLLMToolRequest(
+                config,
+                preset,
+                requestMessages,
+                nativeBundle.definitions,
+                regexes,
+                meta,
+                requestOptions,
+            );
+        };
+        try {
+            result = isFollowUpRound
+                ? await runFollowUpRequest(runRequestOnce, {
+                    attempts: FOLLOW_UP_RETRY_ATTEMPTS,
+                    canRetry: () => !emittedThisRound,
+                    signal: options?.signal,
+                    onRetry: (attempt) => callbacks?.onToolNotice?.(`工具结果已返回，正在重新生成回复（第 ${attempt + 1} 次尝试）…`),
+                })
+                : await runRequestOnce();
         } catch (err) {
             const errMsg = `⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`;
             if (parts.length > 0) {
                 throwIfAborted(options?.signal);
                 callbacks?.onToolNotice?.(errMsg);
                 parts.push({ text: "", toolNotice: errMsg });
+                // 再补一条可见文本，避免前端只看到「正在输入」然后什么都没有。
+                parts.push({ text: `（回复没生成成功：${err instanceof Error ? err.message : String(err)}）` });
                 break;
             }
             throw err;
@@ -2848,35 +2911,39 @@ async function generateChatCompletionCore(
     };
     for (let round = 0; round < maxToolRounds; round++) {
         let filteredOutput: string;
-        try {
+        const isFollowUpRound = round > 0;
+        let emittedThisRound = false;
+        const runRequestOnce = async (): Promise<string> => {
+            emittedThisRound = false;
+            const requestOptions = {
+                appId: options?.appId ?? "chat",
+                appTags: requestAppTags,
+                followUpCount: options?.followUpCount,
+                debugSessionId: session.id,
+                signal: options?.signal,
+                ...(isFollowUpRound ? { requestTimeoutMs: FOLLOW_UP_TIMEOUT_MS } : {}),
+            };
             if (isSessionStreamingEnabled(session, true)) {
-                // 流式分支：与 sendLLMRequest 走同一套请求构造/日志/正则，仅把「整段等待」换成
-                // SSE 增量，并通过 onStreamDelta 把原文增量实时交给 UI 层做预览显示。
                 let streamReasoning = "";
-                const streamResult = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
-                    appId: options?.appId ?? "chat",
-                    appTags: requestAppTags,
-                    followUpCount: options?.followUpCount,
-                    debugSessionId: session.id,
-                    signal: options?.signal,
-                }, {
-                    onDelta: (text) => callbacks?.onStreamDelta?.(text),
-                    // 流式下 onReasoningDelta 是单段增量：累积后再喂 onReasoning（保持整段请求语义）
-                    // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
+                const streamResult = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, requestOptions, {
+                    onDelta: (text) => { emittedThisRound = true; callbacks?.onStreamDelta?.(text); },
                     onReasoningDelta: onlineThinking.enabled ? undefined : (text) => { streamReasoning += text; callbacks?.onReasoning?.(streamReasoning); },
                 });
-                filteredOutput = streamResult.content;
-            } else {
-                filteredOutput = await sendLLMRequest(config, preset, llmMessages, regexes, meta, {
-                    appId: options?.appId ?? "chat",
-                    appTags: requestAppTags,
-                    followUpCount: options?.followUpCount,
-                    debugSessionId: session.id,
-                    signal: options?.signal,
-                    // 预设开启「线上标签解析」时不透传原生思维链（改由下方标签提取）
-                    onReasoning: onlineThinking.enabled ? undefined : callbacks?.onReasoning,
-                });
+                return streamResult.content;
             }
+            return sendLLMRequest(config, preset, llmMessages, regexes, meta, {
+                ...requestOptions,
+                onReasoning: onlineThinking.enabled ? undefined : callbacks?.onReasoning,
+            });
+        };
+        try {
+            filteredOutput = isFollowUpRound
+                ? await runFollowUpRequest(runRequestOnce, {
+                    attempts: FOLLOW_UP_RETRY_ATTEMPTS,
+                    canRetry: () => !emittedThisRound,
+                    signal: options?.signal,
+                })
+                : await runRequestOnce();
         } catch (err) {
             const errMsg = `⚠️ 回复生成失败: ${err instanceof Error ? err.message : String(err)}`;
             if (parts.length > 0) {

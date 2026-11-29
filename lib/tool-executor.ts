@@ -177,6 +177,7 @@ export type ToolResult = {
 };
 
 import { extractBase64Blocks, storeMediaBase64, storeMediaBlob, detectMediaType, MEDIA_STORE_PROTOCOL } from "./media-cache-storage";
+import { compactToolResultText } from "./tool-result-compact";
 
 const MAX_RESULT_LENGTH = 2000;
 const PROXY_URL = "/api/tool-proxy";
@@ -5839,7 +5840,8 @@ function waitForAuthCallback(popup: Window, expectedState: string): Promise<stri
 export function formatToolResults(results: ToolResult[]): string {
     const items = results.map(r => {
         if (r.success && r.data) {
-            return `<action_result name="${r.name}">${r.data}</action_result>`;
+            // 同上：结果先瘦身再注入，避免长 JSON 撑爆下一轮请求。
+            return `<action_result name="${r.name}">${compactToolResultText(r.name, r.data)}</action_result>`;
         }
         return `<action_result name="${r.name}" error="${r.error || "未知错误"}"></action_result>`;
     }).join("\n");

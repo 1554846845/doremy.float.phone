@@ -3654,6 +3654,10 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            // 无论成功/失败都清掉流式预览，避免报错后界面一直挂着半截「正在输入」。
+            streamAccumRef.current = "";
+            setStreamPreview(null);
+            setOfflineStreamPreview(null);
             if (finishGenerationRun(session.id, generationRunId)) {
                 isGeneratingRef.current = false;
                 setIsGenerating(false);
@@ -4292,6 +4296,9 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
             });
             setMessages(prev => [...prev, errorMsg]);
         } finally {
+            streamAccumRef.current = "";
+            setStreamPreview(null);
+            setOfflineStreamPreview(null);
             turn.end();
             turn.signal.removeEventListener("abort", onTurnAbort);
             if (finishGenerationRun(session.id, generationRunId)) {
