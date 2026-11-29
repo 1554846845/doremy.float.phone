@@ -5129,6 +5129,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 content: string;
                 mediaType?: ChatMessage["mediaType"];
                 mediaData?: ChatMessage["mediaData"];
+                mediaUrl?: string;
                 rawResponseText?: string;
                 responseBatchId?: string;
                 statusPanel?: string;
@@ -5164,6 +5165,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                     replacementMessages.push({
                         content: part.content,
                         mediaType: part.mediaType,
+                        mediaUrl: part.mediaUrl,
                         mediaData: part.mediaData,
                         rawResponseText: segment.responseText,
                         responseBatchId,

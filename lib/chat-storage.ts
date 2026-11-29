@@ -2588,7 +2588,7 @@ export function syncChatGeneratedImagePromptText(
  */
 export function replaceMessageWithParts(
     originalId: string,
-    parts: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"] }[],
+    parts: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"]; mediaUrl?: string }[],
 ): ChatMessage[] {
     const idx = _messagesCache.findIndex(m => m.id === originalId);
     if (idx === -1 || parts.length === 0) return [];
@@ -2610,6 +2610,7 @@ export function replaceMessageWithParts(
             role: original.role,
             content: parts[i].content,
             mediaType: parts[i].mediaType,
+            mediaUrl: parts[i].mediaUrl,
             origin: original.origin,
             mediaData: parts[i].mediaData,
             status: original.status,
@@ -2643,7 +2644,7 @@ export function replaceResponseBatchWithParts(
     sessionId: string,
     responseBatchId: string,
     rawResponseText: string,
-    parts: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"] }[],
+    parts: { content: string; mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"]; mediaUrl?: string }[],
     options?: {
         statusPanel?: string;
         statusRegionMode?: "custom";
@@ -2679,6 +2680,7 @@ export function replaceResponseBatchWithParts(
         role: firstMessage.role,
         content: part.content,
         mediaType: part.mediaType,
+        mediaUrl: part.mediaUrl,
         origin: firstMessage.origin,
         mediaData: part.mediaData,
         status: firstMessage.status,
