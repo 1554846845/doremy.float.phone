@@ -7,6 +7,7 @@ export type IconId =
   | "reading"
   | "cocreate"
   | "story"
+  | "theater"
   | "game"
   | "appmarket"
   | "xiaohongshu"
@@ -75,6 +76,7 @@ export const PAGE_2_DEFAULT: IconId[] = [
   "xiaohongshu",
   "dwelling",
   "story",
+  "theater",
   "vnmode",
   "mapmode"
 ];
@@ -92,6 +94,7 @@ export const ICONS: Record<IconId, IconMeta> = {
   reading: { id: "reading", label: "\u9605\u8BFB", tone: "var(--c-icon-amber)", placeholder: false },
   cocreate: { id: "cocreate", label: "共创", tone: "var(--c-icon-cocreate, #c8b58a)", placeholder: false },
   story: { id: "story", label: "\u5267\u60C5", tone: "var(--c-icon-story, #8b6f52)", placeholder: false },
+  theater: { id: "theater", label: "小剧场", tone: "var(--c-icon-story, #8b6f52)", placeholder: false },
   game: { id: "game", label: "游戏", tone: "var(--c-icon-blue)", placeholder: false },
   appmarket: { id: "appmarket", label: "应用市场", tone: "var(--c-icon-teal)", placeholder: false },
   xiaohongshu: {

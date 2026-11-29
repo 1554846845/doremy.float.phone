@@ -69,6 +69,7 @@ const MDI_PATHS: Record<IconId, string> = {
   reading: mdiBookOpenVariant,
   cocreate: mdiFeather,
   story: mdiMovie,
+  theater: mdiScriptTextOutline,
   game: mdiGamepadVariant,
   appmarket: mdiPackageVariant,
   xiaohongshu: mdiPackageVariant,

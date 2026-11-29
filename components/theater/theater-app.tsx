@@ -1,0 +1,463 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadCharacters } from "@/lib/character-storage";
+import type { Character } from "@/lib/character-types";
+import { streamTheaterChapter } from "@/lib/theater-engine";
+import {
+    addTheaterPromptToLibrary,
+    appendTheaterChapter,
+    createTheaterRecord,
+    deleteTheaterRecord,
+    loadTheaterIndex,
+    loadTheaterPromptLibrary,
+    loadTheaterRecord,
+    saveTheaterPromptLibrary,
+    THEATER_PERSON_LABELS,
+    THEATER_TONE_LABELS,
+    type TheaterPerson,
+    type TheaterRecord,
+    type TheaterSummary,
+    type TheaterTone,
+} from "@/lib/theater-storage";
+import styles from "./theater-app.module.css";
+
+type View = "list" | "compose" | "reader";
+
+const TONES: TheaterTone[] = ["warm", "sweet", "angst", "auto"];
+const PERSONS: TheaterPerson[] = ["auto", "third", "first_char", "first_user"];
+
+function formatTime(value: string): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const now = Date.now();
+    const diff = now - date.getTime();
+    if (diff < 60_000) return "刚刚";
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+    return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}
+
+function initialOf(name: string): string {
+    return (name || "?").trim().slice(0, 1).toUpperCase();
+}
+
+export function TheaterApp({ onClose }: { onClose: () => void }) {
+    const [view, setView] = useState<View>("list");
+    const [characters, setCharacters] = useState<Character[]>([]);
+    const [summaries, setSummaries] = useState<TheaterSummary[]>([]);
+    const [library, setLibrary] = useState<string[]>([]);
+
+    const [characterId, setCharacterId] = useState("");
+    const [premise, setPremise] = useState("");
+    const [tone, setTone] = useState<TheaterTone>("auto");
+    const [person, setPerson] = useState<TheaterPerson>("auto");
+    const [memoryLinked, setMemoryLinked] = useState(true);
+
+    const [active, setActive] = useState<TheaterRecord | null>(null);
+    const [chapterIndex, setChapterIndex] = useState(0);
+    const [streamingText, setStreamingText] = useState("");
+    const [generating, setGenerating] = useState(false);
+    const [error, setError] = useState("");
+    const [showToc, setShowToc] = useState(false);
+
+    const abortRef = useRef<AbortController | null>(null);
+    const streamRef = useRef("");
+
+    const refresh = useCallback(() => {
+        setSummaries(loadTheaterIndex());
+        setLibrary(loadTheaterPromptLibrary());
+    }, []);
+
+    useEffect(() => {
+        const list = loadCharacters();
+        setCharacters(list);
+        if (list[0]) setCharacterId((current) => current || list[0].id);
+        refresh();
+        return () => {
+            abortRef.current?.abort();
+        };
+    }, [refresh]);
+
+    const selectedCharacter = useMemo(
+        () => characters.find((item) => item.id === characterId) || null,
+        [characters, characterId],
+    );
+
+    const startGenerate = useCallback(async (record: TheaterRecord, index: number) => {
+        setView("reader");
+        setActive(record);
+        setChapterIndex(index);
+        setStreamingText("");
+        setError("");
+        setGenerating(true);
+        streamRef.current = "";
+        const controller = new AbortController();
+        abortRef.current = controller;
+        try {
+            const text = await streamTheaterChapter(record, index, {
+                signal: controller.signal,
+                onDelta: (delta) => {
+                    streamRef.current += delta;
+                    setStreamingText(streamRef.current);
+                },
+            });
+            const saved = appendTheaterChapter(record, text);
+            setActive(saved);
+            setChapterIndex(saved.chapters.length - 1);
+            setStreamingText("");
+            refresh();
+        } catch (err) {
+            if (controller.signal.aborted) return;
+            setError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setGenerating(false);
+            abortRef.current = null;
+        }
+    }, [refresh]);
+
+    const handleStart = useCallback(() => {
+        if (!selectedCharacter || !premise.trim()) return;
+        const record = createTheaterRecord({
+            characterId: selectedCharacter.id,
+            characterName: selectedCharacter.name,
+            premise: premise.trim(),
+            tone,
+            person,
+            memoryLinked,
+        });
+        void startGenerate(record, 0);
+    }, [memoryLinked, person, premise, selectedCharacter, startGenerate, tone]);
+
+    const handleContinue = useCallback(() => {
+        if (!active || generating) return;
+        void startGenerate(active, active.chapters.length);
+    }, [active, generating, startGenerate]);
+
+    const handleOpen = useCallback((summary: TheaterSummary) => {
+        const record = loadTheaterRecord(summary.id);
+        if (!record) return;
+        setActive(record);
+        setChapterIndex(Math.max(0, record.chapters.length - 1));
+        setStreamingText("");
+        setError("");
+        setView("reader");
+    }, []);
+
+    const handleBack = useCallback(() => {
+        abortRef.current?.abort();
+        setGenerating(false);
+        setStreamingText("");
+        setActive(null);
+        setError("");
+        setView("list");
+        refresh();
+    }, [refresh]);
+
+    const handleDelete = useCallback((id: string) => {
+        if (!window.confirm("删除这篇小剧场？删除后不可恢复。")) return;
+        deleteTheaterRecord(id);
+        refresh();
+    }, [refresh]);
+
+    const handleSavePrompt = useCallback(() => {
+        if (!premise.trim()) return;
+        setLibrary(addTheaterPromptToLibrary(premise.trim()));
+    }, [premise]);
+
+    const removePrompt = useCallback((value: string) => {
+        const next = library.filter((item) => item !== value);
+        saveTheaterPromptLibrary(next);
+        setLibrary(next);
+    }, [library]);
+
+    // ── 列表 ────────────────────────────────────────────
+    if (view === "list") {
+        return (
+            <div className={styles.app}>
+                <header className={styles.header}>
+                    <button type="button" className={styles.iconButton} onClick={onClose} aria-label="返回">
+                        ‹
+                    </button>
+                    <div className={styles.headerTitle}>
+                        <span className={styles.kicker}>PARALLEL</span>
+                        <h1>小剧场</h1>
+                    </div>
+                    <button type="button" className={styles.iconButton} onClick={() => setView("compose")} aria-label="写一篇">
+                        ＋
+                    </button>
+                </header>
+
+                <p className={styles.subtitle}>正文漏掉的，都在这里。</p>
+
+                {summaries.length === 0 ? (
+                    <div className={styles.empty}>
+                        <div className={styles.emptyMark}>拾遗</div>
+                        <p>还没有小剧场。<br />写一个平行世界的梗，让角色演给你看。</p>
+                        <button type="button" className={styles.primary} onClick={() => setView("compose")}>写一篇</button>
+                    </div>
+                ) : (
+                    <div className={styles.list}>
+                        {summaries.map((item) => {
+                            const character = characters.find((char) => char.id === item.characterId);
+                            return (
+                                <article key={item.id} className={styles.card} onClick={() => handleOpen(item)}>
+                                    <div className={styles.avatar}>
+                                        {character?.avatar
+                                            ? <img src={character.avatar} alt="" />
+                                            : <span>{initialOf(item.characterName)}</span>}
+                                    </div>
+                                    <div className={styles.cardBody}>
+                                        <div className={styles.cardTop}>
+                                            <h2>{item.title}</h2>
+                                            <span className={styles.toneTag}>{THEATER_TONE_LABELS[item.tone] ?? "随它"}</span>
+                                        </div>
+                                        <p className={styles.preview}>{item.lastPreview || "还没有正文"}</p>
+                                        <div className={styles.cardMeta}>
+                                            <span>{item.characterName}</span>
+                                            <span>{item.chapterCount} 幕</span>
+                                            <span>{formatTime(item.updatedAt)}</span>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className={styles.deleteButton}
+                                        aria-label="删除"
+                                        onClick={(event) => { event.stopPropagation(); handleDelete(item.id); }}
+                                    >
+                                        ×
+                                    </button>
+                                </article>
+                            );
+                        })}
+                        <button type="button" className={styles.newCard} onClick={() => setView("compose")}>
+                            <span>＋</span> 写一篇
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
+    }
+
+    // ── 创作页 ──────────────────────────────────────────
+    if (view === "compose") {
+        return (
+            <div className={styles.app}>
+                <header className={styles.header}>
+                    <button type="button" className={styles.iconButton} onClick={() => setView("list")} aria-label="返回">×</button>
+                    <div className={`${styles.headerTitle} ${styles.centered}`}>
+                        <h1>新的一幕</h1>
+                    </div>
+                    <span className={styles.headerSpacer} />
+                </header>
+
+                <div className={styles.form}>
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>写谁</h3><span>Who</span></div>
+                        {characters.length === 0 ? (
+                            <p className={styles.hint}>还没有角色，先去创建或导入角色卡。</p>
+                        ) : (
+                            <div className={styles.characterRow}>
+                                {characters.map((character) => (
+                                    <button
+                                        key={character.id}
+                                        type="button"
+                                        className={`${styles.characterChip} ${character.id === characterId ? styles.characterChipActive : ""}`}
+                                        onClick={() => setCharacterId(character.id)}
+                                    >
+                                        <span className={styles.characterAvatar}>
+                                            {character.avatar ? <img src={character.avatar} alt="" /> : initialOf(character.name)}
+                                        </span>
+                                        <span>{character.name}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}>
+                            <h3>仓库里的梗</h3>
+                            <span>点一下填进来</span>
+                        </div>
+                        <div className={styles.chips}>
+                            {library.length === 0 ? <span className={styles.hint}>还没有存过梗，写完可以点「存为梗」。</span> : null}
+                            {library.map((item) => (
+                                <span key={item} className={styles.libChip}>
+                                    <button type="button" onClick={() => setPremise((current) => current ? `${current}\n${item}` : item)}>
+                                        {item.length > 18 ? `${item.slice(0, 18)}…` : item}
+                                    </button>
+                                    <button type="button" className={styles.chipRemove} onClick={() => removePrompt(item)} aria-label="移除">×</button>
+                                </span>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}>
+                            <h3>梗</h3>
+                            <span>{premise.length} / 3000</span>
+                        </div>
+                        <textarea
+                            className={styles.textarea}
+                            maxLength={3000}
+                            value={premise}
+                            placeholder="写下想看的梗，字数、写法有要求也一起写上。&#10;&#10;比如：他们结婚很久，都老了。他得了老年痴呆，却把关于她的事记得很清楚。"
+                            onChange={(event) => setPremise(event.target.value)}
+                        />
+                        <div className={styles.inlineActions}>
+                            <button type="button" className={styles.ghost} onClick={handleSavePrompt} disabled={!premise.trim()}>
+                                存为梗
+                            </button>
+                        </div>
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>基调</h3><span>Tone</span></div>
+                        <div className={styles.chips}>
+                            {TONES.map((item) => (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    className={`${styles.chip} ${tone === item ? styles.chipActive : ""}`}
+                                    onClick={() => setTone(item)}
+                                >
+                                    {THEATER_TONE_LABELS[item]}
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>人称</h3><span>POV</span></div>
+                        <div className={styles.chips}>
+                            {PERSONS.map((item) => (
+                                <button
+                                    key={item}
+                                    type="button"
+                                    className={`${styles.chip} ${person === item ? styles.chipActive : ""}`}
+                                    onClick={() => setPerson(item)}
+                                >
+                                    {THEATER_PERSON_LABELS[item]}
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>与私聊记忆互通</h3><span>Memory</span></div>
+                        <label className={styles.toggleRow}>
+                            <span>{memoryLinked ? "开启：角色会记得你们在私聊里的事" : "关闭：只用人设和这篇世界书"}</span>
+                            <input
+                                type="checkbox"
+                                checked={memoryLinked}
+                                onChange={(event) => setMemoryLinked(event.target.checked)}
+                            />
+                            <span className={styles.toggleTrack} aria-hidden><span /></span>
+                        </label>
+                    </section>
+                </div>
+
+                <div className={styles.bottomBar}>
+                    <button
+                        type="button"
+                        className={styles.primary}
+                        disabled={!selectedCharacter || !premise.trim()}
+                        onClick={handleStart}
+                    >
+                        开拍
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    // ── 阅读 / 流式页 ───────────────────────────────────
+    const chapter = active?.chapters[chapterIndex];
+    const displayText = generating ? streamingText : (chapter?.content || "");
+    const isLastChapter = !!active && chapterIndex >= active.chapters.length - 1;
+
+    return (
+        <div className={styles.app}>
+            <header className={styles.readerHeader}>
+                <button type="button" className={styles.iconButton} onClick={handleBack} aria-label="返回">‹</button>
+                <div className={styles.readerTitle}>
+                    <h1>{active?.title || "小剧场"}</h1>
+                    <span>{active?.characterName} · 第 {chapterIndex + 1} 幕{generating ? " · 生成中" : ""}</span>
+                </div>
+                <button type="button" className={styles.iconButton} onClick={() => setShowToc((value) => !value)} aria-label="目录">
+                    ☰
+                </button>
+            </header>
+
+            {error ? (
+                <div className={styles.errorBar}>
+                    <span>{error}</span>
+                    <button type="button" onClick={() => active && startGenerate(active, chapterIndex)}>重试</button>
+                </div>
+            ) : null}
+
+            <article className={styles.reader}>
+                {displayText ? (
+                    <div className={styles.prose}>
+                        {displayText.split(/\n{2,}/).map((paragraph, index) => (
+                            <p key={index}>{paragraph}</p>
+                        ))}
+                        {generating ? <span className={styles.cursor} /> : null}
+                    </div>
+                ) : (
+                    <div className={styles.readerLoading}>
+                        <span className={styles.loadingDot} />
+                        <p>正在铺开这个世界…</p>
+                    </div>
+                )}
+            </article>
+
+            <div className={styles.readerBar}>
+                <button
+                    type="button"
+                    className={styles.ghost}
+                    disabled={chapterIndex <= 0 || generating}
+                    onClick={() => setChapterIndex((index) => Math.max(0, index - 1))}
+                >
+                    ‹ 上一篇
+                </button>
+                <button
+                    type="button"
+                    className={styles.primarySmall}
+                    disabled={generating || !active}
+                    onClick={handleContinue}
+                >
+                    {generating ? "生成中…" : isLastChapter ? "续写下一幕" : "续写到最新"}
+                </button>
+                <button
+                    type="button"
+                    className={styles.ghost}
+                    disabled={isLastChapter || generating || !active}
+                    onClick={() => setChapterIndex((index) => Math.min((active?.chapters.length ?? 1) - 1, index + 1))}
+                >
+                    下一篇 ›
+                </button>
+            </div>
+
+            {showToc && active ? (
+                <div className={styles.toc} onClick={() => setShowToc(false)}>
+                    <div className={styles.tocPanel} onClick={(event) => event.stopPropagation()}>
+                        <h3>目录</h3>
+                        {active.chapters.map((item, index) => (
+                            <button
+                                key={item.id}
+                                type="button"
+                                className={`${styles.tocItem} ${index === chapterIndex ? styles.tocItemActive : ""}`}
+                                onClick={() => { setChapterIndex(index); setShowToc(false); }}
+                            >
+                                <span>第 {index + 1} 幕</span>
+                                <small>{item.content.replace(/\s+/g, " ").slice(0, 26)}</small>
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            ) : null}
+        </div>
+    );
+}

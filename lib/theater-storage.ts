@@ -1,0 +1,203 @@
+// lib/theater-storage.ts
+// 「小剧场」数据层：平行世界短篇的存档、章节与可复用梗库。
+// 存 KV（AiPhoneKvDB）：单篇只有几 KB 正文，KV 足够；索引与正文分开，列表页不必读全文。
+
+import { kvGet, kvSet } from "./kv-db";
+
+export type TheaterTone = "warm" | "sweet" | "angst" | "auto";
+export type TheaterPerson = "auto" | "third" | "first_char" | "first_user";
+
+export type TheaterChapter = {
+    id: string;
+    index: number;
+    title: string;
+    content: string;
+    createdAt: string;
+    updatedAt: string;
+    continuedFrom?: string;
+};
+
+export type TheaterRecord = {
+    id: string;
+    characterId: string;
+    characterName: string;
+    title: string;
+    premise: string;
+    tone: TheaterTone;
+    person: TheaterPerson;
+    memoryLinked: boolean;
+    chapters: TheaterChapter[];
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type TheaterSummary = {
+    id: string;
+    characterId: string;
+    characterName: string;
+    title: string;
+    tone: TheaterTone;
+    chapterCount: number;
+    updatedAt: string;
+    lastPreview: string;
+};
+
+const INDEX_KEY = "ai_phone_theater_index_v1";
+const ITEM_PREFIX = "ai_phone_theater_item_v1:";
+const PROMPT_LIBRARY_KEY = "ai_phone_theater_prompts_v1";
+
+export const THEATER_TONE_LABELS: Record<TheaterTone, string> = {
+    warm: "温馨",
+    sweet: "甜",
+    angst: "虐",
+    auto: "随它",
+};
+
+export const THEATER_PERSON_LABELS: Record<TheaterPerson, string> = {
+    auto: "随梗",
+    third: "第三人称",
+    first_char: "第一人称·他",
+    first_user: "第一人称·你",
+};
+
+function makeId(prefix: string): string {
+    try {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+            return `${prefix}_${crypto.randomUUID()}`;
+        }
+    } catch { /* ignore */ }
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+    if (!raw) return fallback;
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        return fallback;
+    }
+}
+
+export function loadTheaterIndex(): TheaterSummary[] {
+    const list = parseJson<TheaterSummary[]>(kvGet(INDEX_KEY), []);
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter((item) => item && typeof item.id === "string")
+        .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+}
+
+function saveTheaterIndex(list: TheaterSummary[]): void {
+    kvSet(INDEX_KEY, JSON.stringify(list));
+}
+
+export function loadTheaterRecord(id: string): TheaterRecord | null {
+    const record = parseJson<TheaterRecord | null>(kvGet(`${ITEM_PREFIX}${id}`), null);
+    if (!record || !record.id) return null;
+    if (!Array.isArray(record.chapters)) record.chapters = [];
+    return record;
+}
+
+export function saveTheaterRecord(record: TheaterRecord): TheaterRecord {
+    const updatedAt = new Date().toISOString();
+    const next: TheaterRecord = {
+        ...record,
+        updatedAt,
+        chapters: record.chapters.map((chapter, index) => ({ ...chapter, index })),
+    };
+    kvSet(`${ITEM_PREFIX}${next.id}`, JSON.stringify(next));
+
+    const lastChapter = next.chapters[next.chapters.length - 1];
+    const summary: TheaterSummary = {
+        id: next.id,
+        characterId: next.characterId,
+        characterName: next.characterName,
+        title: next.title,
+        tone: next.tone,
+        chapterCount: next.chapters.length,
+        updatedAt,
+        lastPreview: (lastChapter?.content || next.premise || "").replace(/\s+/g, " ").slice(0, 60),
+    };
+    const index = loadTheaterIndex().filter((item) => item.id !== next.id);
+    saveTheaterIndex([summary, ...index]);
+    return next;
+}
+
+export function deleteTheaterRecord(id: string): void {
+    try { kvSet(`${ITEM_PREFIX}${id}`, ""); } catch { /* ignore */ }
+    saveTheaterIndex(loadTheaterIndex().filter((item) => item.id !== id));
+}
+
+export function createTheaterRecord(input: {
+    characterId: string;
+    characterName: string;
+    premise: string;
+    tone: TheaterTone;
+    person: TheaterPerson;
+    memoryLinked: boolean;
+    title?: string;
+}): TheaterRecord {
+    const now = new Date().toISOString();
+    const title = (input.title || input.premise || "无题小剧场").replace(/\s+/g, " ").trim().slice(0, 24) || "无题小剧场";
+    return {
+        id: makeId("theater"),
+        characterId: input.characterId,
+        characterName: input.characterName,
+        title,
+        premise: input.premise,
+        tone: input.tone,
+        person: input.person,
+        memoryLinked: input.memoryLinked,
+        chapters: [],
+        createdAt: now,
+        updatedAt: now,
+    };
+}
+
+export function appendTheaterChapter(
+    record: TheaterRecord,
+    content: string,
+    options?: { title?: string; continuedFrom?: string },
+): TheaterRecord {
+    const now = new Date().toISOString();
+    const chapter: TheaterChapter = {
+        id: makeId("chapter"),
+        index: record.chapters.length,
+        title: options?.title || `第 ${record.chapters.length + 1} 幕`,
+        content,
+        createdAt: now,
+        updatedAt: now,
+        continuedFrom: options?.continuedFrom,
+    };
+    return saveTheaterRecord({ ...record, chapters: [...record.chapters, chapter] });
+}
+
+export function updateTheaterChapter(
+    record: TheaterRecord,
+    chapterId: string,
+    content: string,
+): TheaterRecord {
+    const chapters = record.chapters.map((chapter) => chapter.id === chapterId
+        ? { ...chapter, content, updatedAt: new Date().toISOString() }
+        : chapter);
+    return saveTheaterRecord({ ...record, chapters });
+}
+
+// ── 可复用梗库 ─────────────────────────────────────────
+
+export function loadTheaterPromptLibrary(): string[] {
+    const list = parseJson<string[]>(kvGet(PROMPT_LIBRARY_KEY), []);
+    return Array.isArray(list) ? list.filter((item) => typeof item === "string" && item.trim()).slice(0, 40) : [];
+}
+
+export function saveTheaterPromptLibrary(list: string[]): void {
+    const unique = Array.from(new Set(list.map((item) => item.trim()).filter(Boolean))).slice(0, 40);
+    kvSet(PROMPT_LIBRARY_KEY, JSON.stringify(unique));
+}
+
+export function addTheaterPromptToLibrary(text: string): string[] {
+    const value = text.trim();
+    if (!value) return loadTheaterPromptLibrary();
+    const next = [value, ...loadTheaterPromptLibrary().filter((item) => item !== value)];
+    saveTheaterPromptLibrary(next);
+    return next;
+}
