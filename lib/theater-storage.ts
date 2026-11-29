@@ -15,6 +15,8 @@ export type TheaterChapter = {
     createdAt: string;
     updatedAt: string;
     continuedFrom?: string;
+    /** 这一幕额外补的梗（续写时用户临时写的）。 */
+    premise?: string;
 };
 
 export type TheaterRecord = {
@@ -156,7 +158,7 @@ export function createTheaterRecord(input: {
 export function appendTheaterChapter(
     record: TheaterRecord,
     content: string,
-    options?: { title?: string; continuedFrom?: string },
+    options?: { title?: string; continuedFrom?: string; premise?: string },
 ): TheaterRecord {
     const now = new Date().toISOString();
     const chapter: TheaterChapter = {
@@ -167,6 +169,7 @@ export function appendTheaterChapter(
         createdAt: now,
         updatedAt: now,
         continuedFrom: options?.continuedFrom,
+        premise: options?.premise,
     };
     return saveTheaterRecord({ ...record, chapters: [...record.chapters, chapter] });
 }
@@ -182,8 +185,13 @@ export function updateTheaterChapter(
     return saveTheaterRecord({ ...record, chapters });
 }
 
-// ── 可复用梗库 ─────────────────────────────────────────
+export function updateTheaterTitle(record: TheaterRecord, title: string): TheaterRecord {
+    const value = title.replace(/\s+/g, " ").trim().slice(0, 24);
+    if (!value || value === record.title) return record;
+    return saveTheaterRecord({ ...record, title: value });
+}
 
+// ── 可复用梗库 ─────────────────────────────────────────
 export function loadTheaterPromptLibrary(): string[] {
     const list = parseJson<string[]>(kvGet(PROMPT_LIBRARY_KEY), []);
     return Array.isArray(list) ? list.filter((item) => typeof item === "string" && item.trim()).slice(0, 40) : [];

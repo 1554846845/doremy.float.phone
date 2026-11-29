@@ -1,6 +1,6 @@
 // lib/theater-engine.ts
 // 「小剧场」生成引擎：角色人设 + 与私聊同源的世界书 + 可选记忆 → 平行世界短篇。
-// 复用聊天引擎的流式请求（sendLLMStreamRequest），所以超时/中断/错误处理与聊天一致。
+// 复用聊天引擎的流式请求（sendLLMStreamRequest），超时/中断/错误处理与聊天一致。
 
 import { loadCharacters } from "./character-storage";
 import {
@@ -14,7 +14,9 @@ import {
 import { loadMemoryConfig } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
-import { ChatEngineError, sendLLMStreamRequest } from "./chat-engine";
+import { ChatEngineError, sendLLMRequest, sendLLMStreamRequest } from "./chat-engine";
+import type { Character } from "./character-types";
+import type { ApiConfig, PresetConfig } from "./settings-types";
 import type { TheaterPerson, TheaterRecord, TheaterTone } from "./theater-storage";
 
 const MAX_WORLD_BOOK_CHARS = 6000;
@@ -25,6 +27,8 @@ export type TheaterStreamOptions = {
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
     onReasoning?: (text: string) => void;
+    /** 续写时用户临时补的一条新梗。 */
+    extraPremise?: string;
 };
 
 const TONE_PROMPTS: Record<TheaterTone, string> = {
@@ -45,6 +49,25 @@ function personPrompt(person: TheaterPerson, characterName: string, userName: st
         default:
             return "人称随梗的气质自行选择；没有特别理由时用第三人称。";
     }
+}
+
+function resolveRuntime(characterId: string): {
+    character: Character;
+    config: ApiConfig;
+    preset: PresetConfig | null;
+    userName: string;
+} {
+    const character = loadCharacters().find((item) => item.id === characterId);
+    if (!character) throw new ChatEngineError("找不到这个角色，可能已被删除。");
+
+    const configs = loadApiConfigs();
+    if (configs.length === 0) throw new ChatEngineError("还没有配置聊天 API，请先去「设置 → API 设置」添加。");
+    const binding = resolveBinding(loadBindingConfig(), character.id, "chat");
+    const config = configs.find((item) => item.id === binding.apiConfigId) || configs[0];
+    const presets = loadPresets();
+    const preset = presets.find((item) => item.builtIn) || presets[0] || null;
+    const userIdentity = resolveUserIdentity(character.id, "chat");
+    return { character, config, preset, userName: userIdentity?.name || "你" };
 }
 
 function buildWorldBookContext(premise: string): string {
@@ -69,13 +92,13 @@ function buildWorldBookContext(premise: string): string {
 
 function buildMessages(
     record: TheaterRecord,
-    characterId: string,
     characterName: string,
     persona: string,
     userName: string,
     worldBookText: string,
     memoryText: string,
     chapterIndex: number,
+    extraPremise: string,
 ): Array<{ role: "system" | "user"; content: string }> {
     const tone = TONE_PROMPTS[record.tone] || TONE_PROMPTS.auto;
     const person = personPrompt(record.person, characterName, userName);
@@ -84,12 +107,14 @@ function buildMessages(
         .map((chapter) => `【第 ${chapter.index + 1} 幕】\n${chapter.content.slice(-MAX_PREVIOUS_CHAPTER_CHARS)}`)
         .join("\n\n");
 
+    const currentPremise = [record.premise, extraPremise].filter((item) => item && item.trim()).join("\n这一幕新增的梗：");
+
     const systemParts = [
         "# 平行世界小剧场",
         `你正在写一部与主线无关的独立短篇，主角是「${characterName}」和用户「${userName}」。这不是聊天，是小说正文。`,
         "",
-        `# 角色（必须严格遵守）`,
-        persona || `${characterName}`,
+        "# 角色（必须严格遵守）",
+        persona || characterName,
         "",
         "# 用户",
         userName,
@@ -100,7 +125,7 @@ function buildMessages(
         "- 不替用户做重大决定，不替用户说话；用户的行为只在必要时用一句话带过。",
         "",
         "# 本篇设定",
-        `梗：${record.premise}`,
+        `梗：${currentPremise}`,
         `基调：${tone}`,
         `人称：${person}`,
         record.memoryLinked ? "记忆互通：开启（可以使用角色的核心/长期记忆）" : "记忆互通：关闭（只根据人设与这个世界已写的内容）",
@@ -124,7 +149,7 @@ function buildMessages(
 
     const instruction = chapterIndex === 0
         ? "请开始写第 1 幕。"
-        : `请续写第 ${chapterIndex + 1} 幕，承接上一幕结尾，不要重复前文。`;
+        : `请续写第 ${chapterIndex + 1} 幕，承接上一幕结尾，不要重复前文${extraPremise ? "，并把这一幕新增的梗自然融进去" : ""}。`;
 
     return [
         { role: "system", content: systemParts.join("\n") },
@@ -137,18 +162,8 @@ export async function streamTheaterChapter(
     chapterIndex: number,
     options: TheaterStreamOptions = {},
 ): Promise<string> {
-    const character = loadCharacters().find((item) => item.id === record.characterId);
-    if (!character) throw new ChatEngineError("找不到这个角色，可能已被删除。");
-
-    const configs = loadApiConfigs();
-    if (configs.length === 0) throw new ChatEngineError("还没有配置聊天 API，请先去「设置 → API 设置」添加。");
-    const binding = resolveBinding(loadBindingConfig(), character.id, "chat");
-    const config = configs.find((item) => item.id === binding.apiConfigId) || configs[0];
-
-    const presets = loadPresets();
-    const preset = presets.find((item) => item.builtIn) || presets[0] || null;
-    const userIdentity = resolveUserIdentity(character.id, "chat");
-    const userName = userIdentity?.name || "你";
+    const { character, config, preset, userName } = resolveRuntime(record.characterId);
+    const extraPremise = (options.extraPremise || "").trim();
 
     let memoryText = "";
     if (record.memoryLinked) {
@@ -168,10 +183,10 @@ export async function streamTheaterChapter(
     }
 
     const persona = [character.persona, character.personality].filter(Boolean).join("\n").slice(0, 6000);
-    const worldBookText = buildWorldBookContext(`${record.premise}\n${character.name}`);
-    const messages = buildMessages(record, character.id, character.name, persona, userName, worldBookText, memoryText, chapterIndex);
+    const worldBookText = buildWorldBookContext(`${record.premise}\n${extraPremise}\n${character.name}`);
+    const messages = buildMessages(record, character.name, persona, userName, worldBookText, memoryText, chapterIndex, extraPremise);
 
-    const content = await sendLLMStreamRequest(
+    const result = await sendLLMStreamRequest(
         config,
         preset,
         messages as Parameters<typeof sendLLMStreamRequest>[2],
@@ -189,7 +204,29 @@ export async function streamTheaterChapter(
         },
     );
 
-    const text = String(content || "").trim();
+    const text = String(result?.content || "").trim();
     if (!text) throw new ChatEngineError("模型没有返回正文，请重试一次。");
     return text;
+}
+
+/** 根据第一幕正文起一个短标题；失败时返回空串，由调用方回退到梗的前几个字。 */
+export async function generateTheaterTitle(record: TheaterRecord, firstChapter: string): Promise<string> {
+    const { character, config, preset } = resolveRuntime(record.characterId);
+    const raw = await sendLLMRequest(
+        config,
+        preset,
+        [
+            { role: "system", content: "你是起名助手。只输出一个 4—8 个汉字的中文标题，不要引号、书名号、标点或解释。" },
+            { role: "user", content: `角色：${character.name}\n梗：${record.premise}\n\n正文开头：\n${firstChapter.slice(0, 800)}` },
+        ] as Parameters<typeof sendLLMRequest>[2],
+        [],
+        { characterName: character.name },
+        { appId: "chat", appTags: ["chat"], requestTimeoutMs: 60_000, skipOutputRegex: true },
+    );
+    const title = String(raw || "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/^[\s"'“”‘’《》【】]+|[\s"'“”‘’《》【】]+$/g, "")
+        .slice(0, 12)
+        .trim();
+    return title;
 }

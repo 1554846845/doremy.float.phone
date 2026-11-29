@@ -21,7 +21,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 18px 18px 8px;
+    padding: calc(18px + var(--safe-area-top, env(safe-area-inset-top, 0px))) 18px 8px;
 }
 
 .headerTitle {
@@ -475,7 +475,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 14px 14px 8px;
+    padding: calc(14px + var(--safe-area-top, env(safe-area-inset-top, 0px))) 14px 8px;
     border-bottom: 1px solid var(--th-line);
 }
 
@@ -639,3 +639,101 @@
 .tocItem span { display: block; font-size: 12.5px; }
 .tocItem small { display: block; margin-top: 3px; font-size: 10.5px; color: var(--th-sub); font-family: -apple-system, "Microsoft YaHei", sans-serif; }
 .tocItemActive { color: var(--th-accent); }
+
+/* ── 本幕梗 / 续写弹层 ─────────────────────────────── */
+
+.premiseBar {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid var(--th-line);
+    background: transparent;
+    padding: 8px 18px;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--th-sub);
+}
+
+.premiseLabel {
+    flex: none;
+    font-size: 10.5px;
+    letter-spacing: 1px;
+    color: var(--th-accent);
+}
+
+.premiseShort,
+.premiseFull {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--th-sub);
+}
+
+.premiseShort {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.premiseFull {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.sheetOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    align-items: flex-end;
+    background: rgba(20, 18, 15, 0.32);
+}
+
+.sheet {
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+    background: var(--th-card);
+    padding: 20px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.sheet h3 {
+    margin: 0;
+    font-size: 15px;
+    letter-spacing: 1px;
+}
+
+.sheetHint {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--th-sub);
+    line-height: 1.6;
+}
+
+.sheetTextarea {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 96px;
+    border: 1px solid var(--th-line);
+    border-radius: 12px;
+    background: var(--th-bg);
+    color: var(--th-text);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.7;
+    padding: 11px 12px;
+    resize: vertical;
+    outline: none;
+}
+
+.sheetActions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}

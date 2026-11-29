@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
-import { streamTheaterChapter } from "@/lib/theater-engine";
+import { streamTheaterChapter, generateTheaterTitle } from "@/lib/theater-engine";
 import {
     addTheaterPromptToLibrary,
     appendTheaterChapter,
@@ -13,6 +13,7 @@ import {
     loadTheaterPromptLibrary,
     loadTheaterRecord,
     saveTheaterPromptLibrary,
+    updateTheaterTitle,
     THEATER_PERSON_LABELS,
     THEATER_TONE_LABELS,
     type TheaterPerson,
@@ -60,6 +61,9 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [generating, setGenerating] = useState(false);
     const [error, setError] = useState("");
     const [showToc, setShowToc] = useState(false);
+    const [continueOpen, setContinueOpen] = useState(false);
+    const [extraDraft, setExtraDraft] = useState("");
+    const [showPremise, setShowPremise] = useState(false);
 
     const abortRef = useRef<AbortController | null>(null);
     const streamRef = useRef("");
@@ -84,25 +88,34 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         [characters, characterId],
     );
 
-    const startGenerate = useCallback(async (record: TheaterRecord, index: number) => {
+    const startGenerate = useCallback(async (record: TheaterRecord, index: number, extraPremise = "") => {
         setView("reader");
         setActive(record);
         setChapterIndex(index);
         setStreamingText("");
         setError("");
         setGenerating(true);
+        setContinueOpen(false);
         streamRef.current = "";
         const controller = new AbortController();
         abortRef.current = controller;
         try {
             const text = await streamTheaterChapter(record, index, {
                 signal: controller.signal,
+                extraPremise,
                 onDelta: (delta) => {
                     streamRef.current += delta;
                     setStreamingText(streamRef.current);
                 },
             });
-            const saved = appendTheaterChapter(record, text);
+            let saved = appendTheaterChapter(record, text, { premise: extraPremise.trim() || undefined });
+            if (index === 0) {
+                // 第一幕完成后按剧情起标题；失败就保留梗的开头做标题。
+                try {
+                    const title = await generateTheaterTitle(saved, text);
+                    saved = updateTheaterTitle(saved, title);
+                } catch { /* 起名失败不影响正文 */ }
+            }
             setActive(saved);
             setChapterIndex(saved.chapters.length - 1);
             setStreamingText("");
@@ -131,8 +144,14 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
 
     const handleContinue = useCallback(() => {
         if (!active || generating) return;
-        void startGenerate(active, active.chapters.length);
-    }, [active, generating, startGenerate]);
+        setExtraDraft("");
+        setContinueOpen(true);
+    }, [active, generating]);
+
+    const confirmContinue = useCallback((withExtra: boolean) => {
+        if (!active || generating) return;
+        void startGenerate(active, active.chapters.length, withExtra ? extraDraft.trim() : "");
+    }, [active, extraDraft, generating, startGenerate]);
 
     const handleOpen = useCallback((summary: TheaterSummary) => {
         const record = loadTheaterRecord(summary.id);
@@ -397,6 +416,15 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 </div>
             ) : null}
 
+            {active ? (
+                <button type="button" className={styles.premiseBar} onClick={() => setShowPremise((value) => !value)}>
+                    <span className={styles.premiseLabel}>本幕梗</span>
+                    <span className={showPremise ? styles.premiseFull : styles.premiseShort}>
+                        {[active.premise, chapter?.premise].filter(Boolean).join(" ／ ")}
+                    </span>
+                </button>
+            ) : null}
+
             <article className={styles.reader}>
                 {displayText ? (
                     <div className={styles.prose}>
@@ -439,6 +467,35 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                     下一篇 ›
                 </button>
             </div>
+
+            {continueOpen && active ? (
+                <div className={styles.sheetOverlay} onClick={() => setContinueOpen(false)}>
+                    <div className={styles.sheet} onClick={(event) => event.stopPropagation()}>
+                        <h3>续写第 {active.chapters.length + 1} 幕</h3>
+                        <p className={styles.sheetHint}>留空就直接续写；也可以补一条这一幕想看的梗，方便展开新剧情。</p>
+                        <textarea
+                            className={styles.sheetTextarea}
+                            maxLength={1000}
+                            value={extraDraft}
+                            placeholder="比如：这一幕想让他在雨里等她两个小时。"
+                            onChange={(event) => setExtraDraft(event.target.value)}
+                        />
+                        <div className={styles.sheetActions}>
+                            <button type="button" className={styles.ghost} onClick={() => confirmContinue(false)}>
+                                直接续写
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.primarySmall}
+                                disabled={!extraDraft.trim()}
+                                onClick={() => confirmContinue(true)}
+                            >
+                                带这个梗续写
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            ) : null}
 
             {showToc && active ? (
                 <div className={styles.toc} onClick={() => setShowToc(false)}>
