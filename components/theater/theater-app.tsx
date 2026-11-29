@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { streamTheaterChapter, generateTheaterTitle } from "@/lib/theater-engine";
@@ -11,12 +11,16 @@ import {
     deleteTheaterRecord,
     loadTheaterIndex,
     loadTheaterPromptLibrary,
+    loadTheaterReaderPrefs,
     loadTheaterRecord,
+    DEFAULT_THEATER_READER_PREFS,
+    saveTheaterReaderPrefs,
     saveTheaterPromptLibrary,
     updateTheaterTitle,
     THEATER_PERSON_LABELS,
     THEATER_TONE_LABELS,
     type TheaterPerson,
+    type TheaterReaderPrefs,
     type TheaterRecord,
     type TheaterSummary,
     type TheaterTone,
@@ -64,6 +68,8 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [continueOpen, setContinueOpen] = useState(false);
     const [extraDraft, setExtraDraft] = useState("");
     const [showPremise, setShowPremise] = useState(false);
+    const [fontOpen, setFontOpen] = useState(false);
+    const [prefs, setPrefs] = useState<TheaterReaderPrefs>(DEFAULT_THEATER_READER_PREFS);
 
     const abortRef = useRef<AbortController | null>(null);
     const streamRef = useRef("");
@@ -77,6 +83,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         const list = loadCharacters();
         setCharacters(list);
         if (list[0]) setCharacterId((current) => current || list[0].id);
+        setPrefs(loadTheaterReaderPrefs());
         refresh();
         return () => {
             abortRef.current?.abort();
@@ -185,6 +192,14 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         if (!premise.trim()) return;
         setLibrary(addTheaterPromptToLibrary(premise.trim()));
     }, [premise]);
+
+    const updatePrefs = useCallback((patch: Partial<TheaterReaderPrefs>) => {
+        setPrefs((prev) => {
+            const next = { ...prev, ...patch };
+            saveTheaterReaderPrefs(next);
+            return next;
+        });
+    }, []);
 
     const removePrompt = useCallback((value: string) => {
         const next = library.filter((item) => item !== value);
@@ -394,18 +409,29 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     }
 
     // ── 阅读 / 流式页 ───────────────────────────────────
+    const readerStyle = {
+        "--th-reader-size": `${prefs.fontSize}px`,
+        "--th-reader-family": prefs.family === "sans"
+            ? `"PingFang SC","Microsoft YaHei",sans-serif`
+            : prefs.family === "system"
+                ? "system-ui,-apple-system,sans-serif"
+                : `"Songti SC","Noto Serif CJK SC",Georgia,serif`,
+        "--th-reader-line": String(prefs.lineHeight),
+    } as CSSProperties;
+
     const chapter = active?.chapters[chapterIndex];
     const displayText = generating ? streamingText : (chapter?.content || "");
     const isLastChapter = !!active && chapterIndex >= active.chapters.length - 1;
 
     return (
-        <div className={styles.app}>
+        <div className={styles.app} style={readerStyle}>
             <header className={styles.readerHeader}>
                 <button type="button" className={styles.iconButton} onClick={handleBack} aria-label="返回">‹</button>
                 <div className={styles.readerTitle}>
                     <h1>{active?.title || "小剧场"}</h1>
                     <span>{active?.characterName} · 第 {chapterIndex + 1} 幕{generating ? " · 生成中" : ""}</span>
                 </div>
+                <button type="button" className={styles.iconButton} onClick={() => setFontOpen(true)} aria-label="字体">Aa</button>
                 <button type="button" className={styles.iconButton} onClick={() => setShowToc((value) => !value)} aria-label="目录">
                     ☰
                 </button>
@@ -469,6 +495,62 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                     下一篇 ›
                 </button>
             </div>
+
+            {fontOpen ? (
+                <div className={styles.sheetOverlay} onClick={() => setFontOpen(false)}>
+                    <div className={styles.sheet} onClick={(event) => event.stopPropagation()}>
+                        <h3>阅读字体</h3>
+                        <div className={styles.fontRow}>
+                            <span className={styles.fontLabel}>字号</span>
+                            <div className={styles.chips}>
+                                {[14, 16, 17, 18, 20, 22].map((size) => (
+                                    <button
+                                        key={size}
+                                        type="button"
+                                        className={`${styles.chip} ${prefs.fontSize === size ? styles.chipActive : ""}`}
+                                        onClick={() => updatePrefs({ fontSize: size })}
+                                    >
+                                        {size}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className={styles.fontRow}>
+                            <span className={styles.fontLabel}>字体</span>
+                            <div className={styles.chips}>
+                                {([["serif", "宋体"], ["sans", "黑体"], ["system", "系统"]] as const).map(([value, label]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        className={`${styles.chip} ${prefs.family === value ? styles.chipActive : ""}`}
+                                        onClick={() => updatePrefs({ family: value })}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className={styles.fontRow}>
+                            <span className={styles.fontLabel}>行距</span>
+                            <div className={styles.chips}>
+                                {[1.8, 2, 2.2].map((value) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        className={`${styles.chip} ${prefs.lineHeight === value ? styles.chipActive : ""}`}
+                                        onClick={() => updatePrefs({ lineHeight: value })}
+                                    >
+                                        {value.toFixed(1)}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className={styles.sheetActions}>
+                            <button type="button" className={styles.primarySmall} onClick={() => setFontOpen(false)}>完成</button>
+                        </div>
+                    </div>
+                </div>
+            ) : null}
 
             {continueOpen && active ? (
                 <div className={styles.sheetOverlay} onClick={() => setContinueOpen(false)}>

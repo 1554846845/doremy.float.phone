@@ -890,6 +890,8 @@ export async function sendLLMStreamRequest(
         signal?: AbortSignal;
         /** 单次请求超时（毫秒）；工具结果回传后的续写用更短的超时，避免一等就是 500 秒 */
         requestTimeoutMs?: number;
+        /** 单次最大输出 token；长文生成时按需抬高 */
+        maxTokens?: number;
     },
     callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<ChatCompletionStreamResult> {
@@ -905,7 +907,7 @@ export async function sendLLMStreamRequest(
         },
     } : undefined;
     const requestMessages = toLlmRequestMessages(afterPlugins.messages);
-    const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true });
+    const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true, maxTokens: options?.maxTokens });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), options?.requestTimeoutMs ?? 500_000);

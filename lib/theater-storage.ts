@@ -44,6 +44,36 @@ export type TheaterSummary = {
     lastPreview: string;
 };
 
+export type TheaterReaderPrefs = {
+    fontSize: number;
+    family: "serif" | "sans" | "system";
+    lineHeight: number;
+};
+
+const PREFS_KEY = "ai_phone_theater_prefs_v1";
+
+export const DEFAULT_THEATER_READER_PREFS: TheaterReaderPrefs = {
+    fontSize: 17,
+    family: "serif",
+    lineHeight: 2,
+};
+
+export function loadTheaterReaderPrefs(): TheaterReaderPrefs {
+    const raw = parseJson<Partial<TheaterReaderPrefs> | null>(kvGet(PREFS_KEY), null);
+    if (!raw) return { ...DEFAULT_THEATER_READER_PREFS };
+    const fontSize = Number(raw.fontSize);
+    const lineHeight = Number(raw.lineHeight);
+    const family = raw.family === "sans" || raw.family === "system" || raw.family === "serif" ? raw.family : "serif";
+    return {
+        fontSize: Number.isFinite(fontSize) ? Math.max(13, Math.min(24, Math.round(fontSize))) : DEFAULT_THEATER_READER_PREFS.fontSize,
+        lineHeight: Number.isFinite(lineHeight) ? Math.max(1.5, Math.min(2.6, lineHeight)) : DEFAULT_THEATER_READER_PREFS.lineHeight,
+        family,
+    };
+}
+
+export function saveTheaterReaderPrefs(prefs: TheaterReaderPrefs): void {
+    kvSet(PREFS_KEY, JSON.stringify(prefs));
+}
 const INDEX_KEY = "ai_phone_theater_index_v1";
 const ITEM_PREFIX = "ai_phone_theater_item_v1:";
 const PROMPT_LIBRARY_KEY = "ai_phone_theater_prompts_v1";

@@ -511,8 +511,9 @@
 }
 
 .prose {
-    font-size: 16px;
-    line-height: 2;
+    font-size: var(--th-reader-size, 16px);
+    line-height: var(--th-reader-line, 2);
+    font-family: var(--th-reader-family, "Songti SC", "Noto Serif CJK SC", Georgia, serif);
     letter-spacing: 0.3px;
     color: var(--th-text);
 }
@@ -737,3 +738,19 @@
     justify-content: flex-end;
     gap: 8px;
 }
+.fontRow {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 6px 0;
+}
+
+.fontLabel {
+    flex: none;
+    width: 36px;
+    padding-top: 7px;
+    font-size: 12px;
+    color: var(--th-sub);
+}
+
+.fontRow .chips { flex: 1; }

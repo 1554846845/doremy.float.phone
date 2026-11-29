@@ -31,15 +31,29 @@ export type TheaterStreamOptions = {
     extraPremise?: string;
 };
 
-const TONE_PROMPTS: Record<TheaterTone, string> = {
-    warm: "温馨治愈：克制、有生活气，重在陪伴感，不要刻意煽情。",
+/** 从梗里读用户要的字数（“不少于8000字”“3000字左右”），读不到返回 null。 */
+export function parseRequestedLength(text: string): number | null {
+    const source = String(text || "");
+    const patterns = [
+        /(?:不少于|至少|不低于|不小于|多于|超过|目标)\s*(\d{3,6})\s*(?:字|字符)/,
+        /(\d{3,6})\s*(?:字|字符)\s*(?:以上|左右|上下)?/,
+    ];
+    for (const pattern of patterns) {
+        const match = pattern.exec(source);
+        if (!match) continue;
+        const value = Number(match[1]);
+        if (Number.isFinite(value) && value >= 300) return Math.min(20000, Math.round(value));
+    }
+    return null;
+}
+
+const TONE_PROMPTS: Record<TheaterTone, string> = {    warm: "温馨治愈：克制、有生活气，重在陪伴感，不要刻意煽情。",
     sweet: "甜：暧昧与心动，细节取胜，不要油腻、不要土味情话。",
     angst: "虐：遗憾与拉扯，情绪有来处，不要为虐而虐，也不要强行圆满。",
     auto: "按梗本身的气质决定基调，不要额外加戏。",
 };
 
-function personPrompt(person: TheaterPerson, characterName: string, userName: string): string {
-    switch (person) {
+function personPrompt(person: TheaterPerson, characterName: string, userName: string): string {    switch (person) {
         case "third":
             return `用第三人称叙述，用「${characterName}」和「${userName}」称呼两位主角。`;
         case "first_char":
@@ -99,6 +113,7 @@ function buildMessages(
     memoryText: string,
     chapterIndex: number,
     extraPremise: string,
+    requestedLength: number | null,
 ): Array<{ role: "system" | "user"; content: string }> {
     const tone = TONE_PROMPTS[record.tone] || TONE_PROMPTS.auto;
     const person = personPrompt(record.person, characterName, userName);
@@ -133,7 +148,9 @@ function buildMessages(
         "# 写作要求",
         "- 直接输出正文，不要标题、不要大纲、不要解释你在写什么。",
         "- 对白用「」，心理活动用 *…*，场景切换单独一行用【】。",
-        "- 1200—1800 字，节奏紧凑，结尾留一个自然的钩子，方便续写。",
+        requestedLength
+            ? `- 目标长度约 ${requestedLength} 字，必须一次写完，不要因为篇幅长就压缩剧情或提前收尾；接近输出上限时停在自然句末，下一轮会接着写。`
+            : "- 1200—1800 字，节奏紧凑，结尾留一个自然的钩子，方便续写。",
         "- 不要出现 AI、提示词、设定集等元叙事。",
     ];
 
@@ -184,28 +201,70 @@ export async function streamTheaterChapter(
 
     const persona = [character.persona, character.personality].filter(Boolean).join("\n").slice(0, 6000);
     const worldBookText = buildWorldBookContext(`${record.premise}\n${extraPremise}\n${character.name}`);
-    const messages = buildMessages(record, character.name, persona, userName, worldBookText, memoryText, chapterIndex, extraPremise);
+    const requestedLength = parseRequestedLength(`${record.premise}\n${extraPremise}`);
+    const messages = buildMessages(record, character.name, persona, userName, worldBookText, memoryText, chapterIndex, extraPremise, requestedLength);
 
-    const result = await sendLLMStreamRequest(
+    // 单次只请求 4096 token（多数中转都允许），长文靠多轮续写拼起来，
+    // 避免个别接口拒绝过大的 max_tokens 直接报错。
+    const maxTokens = requestedLength ? 4096 : undefined;
+
+    const requestOptions = {
+        appId: "chat",
+        appTags: ["chat"],
+        signal: options.signal,
+        requestTimeoutMs: 180_000,
+        ...(maxTokens ? { maxTokens } : {}),
+    };
+    const callbacks = {
+        onDelta: (text: string) => options.onDelta?.(text),
+        onReasoningDelta: (text: string) => options.onReasoning?.(text),
+    };
+
+    const first = await sendLLMStreamRequest(
         config,
         preset,
         messages as Parameters<typeof sendLLMStreamRequest>[2],
         [],
         { characterName: character.name, userName },
-        {
-            appId: "chat",
-            appTags: ["chat"],
-            signal: options.signal,
-            requestTimeoutMs: 180_000,
-        },
-        {
-            onDelta: (text) => options.onDelta?.(text),
-            onReasoningDelta: (text) => options.onReasoning?.(text),
-        },
+        requestOptions,
+        callbacks,
     );
-
-    const text = String(result?.content || "").trim();
+    let text = String(first?.content || "").trim();
     if (!text) throw new ChatEngineError("模型没有返回正文，请重试一次。");
+
+    // 用户明确要长文时，模型经常写到一半就收尾。这里按目标字数自动续 1–2 次，
+    // 每次都从最后一句接着写，不重复前文。
+    if (requestedLength) {
+        for (let round = 0; round < 4 && text.length < requestedLength * 0.85; round += 1) {
+            const tail = text.slice(-1200);
+            const continueMessages = [
+                messages[0],
+                {
+                    role: "user" as const,
+                    content: [
+                        `继续写第 ${chapterIndex + 1} 幕的后半段。`,
+                        "从下面这段的最后一句直接接着写，不要重复已经写过的内容，不要总结，不要另起一段回忆。",
+                        `目前约 ${text.length} 字，目标是 ${requestedLength} 字。`,
+                        "----- 已写内容结尾 -----",
+                        tail,
+                    ].join("\n"),
+                },
+            ];
+            const more = await sendLLMStreamRequest(
+                config,
+                preset,
+                continueMessages as Parameters<typeof sendLLMStreamRequest>[2],
+                [],
+                { characterName: character.name, userName },
+                requestOptions,
+                callbacks,
+            );
+            const piece = String(more?.content || "").trim();
+            if (piece.length < 80) break;
+            text = `${text.trimEnd()}\n\n${piece}`;
+        }
+    }
+
     return text;
 }
 
