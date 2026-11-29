@@ -54,6 +54,8 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     // 文件发送契约：完整块与未闭合块都先藏掉，流式预览里不露出文件正文/半个标签。
     text = text.replace(/<chat_file\b[^>]*>[\s\S]*?<\/chat_file\s*>/gi, "📎 ");
     text = text.replace(/<chat_file\b[^>]*>[\s\S]*$/gi, "📎 ");
+    // 标签名本身被切碎时（"<chat_fi"）也先藏住，避免打字机效果闪出半个标签。
+    text = text.replace(/<chat[\s\S]*$/gi, "📎 ");
     // 成对富媒体块整块剥掉
     text = text.replace(/\[状态栏\][\s\S]*?\[\/状态栏\]/gi, "");    text = text.replace(/\[内心\][\s\S]*?\[\/内心\]/gi, "");
     // 单边开标签（还没闭合）也剥掉，避免预览里露出协议残片
