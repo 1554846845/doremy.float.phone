@@ -6,6 +6,7 @@ import { kvGet, kvSet } from "./kv-db";
 
 export type TheaterTone = "warm" | "sweet" | "angst" | "auto";
 export type TheaterStyle = "auto" | "restrained" | "delicate" | "cinematic";
+export type TheaterFormat = "text" | "html";
 export type TheaterPerson = "auto" | "third" | "first_char" | "first_user";
 
 export type TheaterChapter = {
@@ -20,6 +21,8 @@ export type TheaterChapter = {
     premise?: string;
     /** 生成被中断时保留的半截正文，阅读页会提示可续写。 */
     interrupted?: boolean;
+    /** 这一幕是 HTML 卡片排版而不是纯文本。 */
+    html?: boolean;
 };
 
 export type TheaterRecord = {
@@ -31,6 +34,7 @@ export type TheaterRecord = {
     tone: TheaterTone;
     person: TheaterPerson;
     style: TheaterStyle;
+    format: TheaterFormat;
     memoryLinked: boolean;
     chapters: TheaterChapter[];
     createdAt: string;
@@ -146,6 +150,7 @@ export function loadTheaterRecord(id: string): TheaterRecord | null {
     if (!record || !record.id) return null;
     if (!Array.isArray(record.chapters)) record.chapters = [];
     if (!record.style) record.style = "auto";
+    if (!record.format) record.format = "text";
     return record;
 }
 
@@ -186,6 +191,7 @@ export function createTheaterRecord(input: {
     tone: TheaterTone;
     person: TheaterPerson;
     style: TheaterStyle;
+    format: TheaterFormat;
     memoryLinked: boolean;
     title?: string;
 }): TheaterRecord {
@@ -200,6 +206,7 @@ export function createTheaterRecord(input: {
         tone: input.tone,
         person: input.person,
         style: input.style || "auto",
+        format: input.format || "text",
         memoryLinked: input.memoryLinked,
         chapters: [],
         createdAt: now,
@@ -210,7 +217,7 @@ export function createTheaterRecord(input: {
 export function appendTheaterChapter(
     record: TheaterRecord,
     content: string,
-    options?: { title?: string; continuedFrom?: string; premise?: string; interrupted?: boolean },
+    options?: { title?: string; continuedFrom?: string; premise?: string; interrupted?: boolean; html?: boolean },
 ): TheaterRecord {
     const now = new Date().toISOString();
     const chapter: TheaterChapter = {
@@ -223,6 +230,7 @@ export function appendTheaterChapter(
         continuedFrom: options?.continuedFrom,
         premise: options?.premise,
         interrupted: options?.interrupted,
+        html: options?.html,
     };
     return saveTheaterRecord({ ...record, chapters: [...record.chapters, chapter] });
 }
@@ -238,8 +246,41 @@ export function updateTheaterChapter(
     return saveTheaterRecord({ ...record, chapters });
 }
 
-export function updateTheaterTitle(record: TheaterRecord, title: string): TheaterRecord {
-    const value = title.replace(/\s+/g, " ").trim().slice(0, 24);
+export function replaceTheaterChapter(
+    record: TheaterRecord,
+    chapterId: string,
+    content: string,
+    options?: { interrupted?: boolean; html?: boolean },
+): TheaterRecord {
+    const chapters = record.chapters.map((chapter) => chapter.id === chapterId
+        ? {
+            ...chapter,
+            content,
+            updatedAt: new Date().toISOString(),
+            interrupted: options?.interrupted,
+            html: options?.html ?? chapter.html,
+        }
+        : chapter);
+    return saveTheaterRecord({ ...record, chapters });
+}
+
+export function deleteTheaterChapter(record: TheaterRecord, chapterId: string): TheaterRecord {
+    const chapters = record.chapters
+        .filter((chapter) => chapter.id !== chapterId)
+        .map((chapter, index) => ({ ...chapter, index }));
+    return saveTheaterRecord({ ...record, chapters });
+}
+
+/** 统计正文字数：HTML 会先剥掉标签，空白不计。 */
+export function countTheaterChars(text: string): number {
+    return String(text || "")
+        .replace(/<style[\s\S]*?<\/style>/gi, "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s/g, "")
+        .length;
+}
+
+export function updateTheaterTitle(record: TheaterRecord, title: string): TheaterRecord {    const value = title.replace(/\s+/g, " ").trim().slice(0, 24);
     if (!value || value === record.title) return record;
     return saveTheaterRecord({ ...record, title: value });
 }

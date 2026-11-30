@@ -7,12 +7,15 @@ import { streamTheaterChapter, generateTheaterTitle } from "@/lib/theater-engine
 import {
     addTheaterPromptToLibrary,
     appendTheaterChapter,
+    countTheaterChars,
     createTheaterRecord,
+    deleteTheaterChapter,
     deleteTheaterRecord,
     loadTheaterIndex,
     loadTheaterPromptLibrary,
     loadTheaterReaderPrefs,
     loadTheaterRecord,
+    replaceTheaterChapter,
     DEFAULT_THEATER_READER_PREFS,
     saveTheaterReaderPrefs,
     saveTheaterPromptLibrary,
@@ -20,6 +23,7 @@ import {
     THEATER_PERSON_LABELS,
     THEATER_STYLE_LABELS,
     THEATER_TONE_LABELS,
+    type TheaterFormat,
     type TheaterPerson,
     type TheaterStyle,
     type TheaterReaderPrefs,
@@ -27,6 +31,7 @@ import {
     type TheaterSummary,
     type TheaterTone,
 } from "@/lib/theater-storage";
+import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
 import styles from "./theater-app.module.css";
 
 type View = "list" | "compose" | "reader";
@@ -34,6 +39,23 @@ type View = "list" | "compose" | "reader";
 const TONES: TheaterTone[] = ["warm", "sweet", "angst", "auto"];
 const PERSONS: TheaterPerson[] = ["auto", "third", "first_char", "first_user"];
 const STYLES: TheaterStyle[] = ["auto", "restrained", "delicate", "cinematic"];
+const FORMATS: { value: TheaterFormat; label: string }[] = [
+    { value: "text", label: "纯文本" },
+    { value: "html", label: "HTML 卡片" },
+];
+
+/** 只做最小清洗：去脚本、去事件属性、去 javascript:，其余 HTML/CSS 保留。 */
+function sanitizeTheaterHtml(raw: string): string {
+    return String(raw || "")
+        .replace(/^\s*```(?:html)?\s*/i, "")
+        .replace(/```\s*$/i, "")
+        .replace(/<script[\s\S]*?<\/script>/gi, "")
+        .replace(/<style[\s\S]*?<\/style>/gi, "")
+        .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
+        .replace(/<(object|embed|form|link|meta)[\s\S]*?>/gi, "")
+        .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+        .replace(/javascript:/gi, "");
+}
 const READER_COLORS = ["#211f1c", "#5b4636", "#6e6a64", "#2b3a55", "#7a2e2e", "#f5efe4"];
 const READER_PAPERS = ["#f7f3ec", "#ffffff", "#efe9df", "#e8eef0", "#1f1d1a"];
 
@@ -63,7 +85,11 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [tone, setTone] = useState<TheaterTone>("auto");
     const [person, setPerson] = useState<TheaterPerson>("auto");
     const [style, setStyle] = useState<TheaterStyle>("auto");
+    const [format, setFormat] = useState<TheaterFormat>("text");
     const [memoryLinked, setMemoryLinked] = useState(true);
+
+    const [shareOpen, setShareOpen] = useState(false);
+    const [shareNotice, setShareNotice] = useState("");
 
     const [active, setActive] = useState<TheaterRecord | null>(null);
     const [chapterIndex, setChapterIndex] = useState(0);
@@ -79,6 +105,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
 
     const abortRef = useRef<AbortController | null>(null);
     const streamRef = useRef("");
+    const finishRequestedRef = useRef(false);
 
     const refresh = useCallback(() => {
         setSummaries(loadTheaterIndex());
@@ -101,7 +128,13 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         [characters, characterId],
     );
 
-    const startGenerate = useCallback(async (record: TheaterRecord, index: number, extraPremise = "") => {
+    const startGenerate = useCallback(async (
+        record: TheaterRecord,
+        index: number,
+        extraPremise = "",
+        mode: "append" | "replace" = "append",
+        replaceChapterId?: string,
+    ) => {
         setView("reader");
         setActive(record);
         setChapterIndex(index);
@@ -109,9 +142,22 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         setError("");
         setGenerating(true);
         setContinueOpen(false);
+        setShareOpen(false);
+        finishRequestedRef.current = false;
         streamRef.current = "";
         const controller = new AbortController();
         abortRef.current = controller;
+        const isHtml = record.format === "html";
+
+        const savePartial = (partial: string) => {
+            const saved = mode === "replace" && replaceChapterId
+                ? replaceTheaterChapter(record, replaceChapterId, partial, { interrupted: true, html: isHtml })
+                : appendTheaterChapter(record, partial, { premise: extraPremise.trim() || undefined, interrupted: true, html: isHtml });
+            setActive(saved);
+            setChapterIndex(mode === "replace" ? index : saved.chapters.length - 1);
+            setStreamingText("");
+        };
+
         try {
             const text = await streamTheaterChapter(record, index, {
                 signal: controller.signal,
@@ -121,9 +167,11 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                     setStreamingText(streamRef.current);
                 },
             });
-            let saved = appendTheaterChapter(record, text, { premise: extraPremise.trim() || undefined });
+            let saved = mode === "replace" && replaceChapterId
+                ? replaceTheaterChapter(record, replaceChapterId, text, { html: isHtml })
+                : appendTheaterChapter(record, text, { premise: extraPremise.trim() || undefined, html: isHtml });
             setActive(saved);
-            setChapterIndex(saved.chapters.length - 1);
+            setChapterIndex(mode === "replace" ? index : saved.chapters.length - 1);
             setStreamingText("");
             setGenerating(false);
             if (index === 0) {
@@ -136,19 +184,17 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             }
             refresh();
         } catch (err) {
-            if (controller.signal.aborted) return;
-            const message = err instanceof Error ? err.message : String(err);
             const partial = streamRef.current.trim();
+            if (controller.signal.aborted) {
+                // 用户点「完成并保存」：把已生成的部分落库，不报错。
+                if (finishRequestedRef.current && partial) savePartial(partial);
+                return;
+            }
+            const message = err instanceof Error ? err.message : String(err);
             if (partial) {
-                // 超时/中断时把已经吐出来的正文落库，不能让用户白等。
-                const saved = appendTheaterChapter(record, partial, {
-                    premise: extraPremise.trim() || undefined,
-                    interrupted: true,
-                });
-                setActive(saved);
-                setChapterIndex(saved.chapters.length - 1);
-                setStreamingText("");
-                setError(`${message}（已保留 ${partial.length} 字，点「续写下一幕」接着写）`);
+                // 超时/断流时把已经吐出来的正文落库，不能让用户白等。
+                savePartial(partial);
+                setError(`${message}（已保留 ${countTheaterChars(partial)} 字，点「续写下一幕」接着写）`);
             } else {
                 setError(message);
             }
@@ -167,10 +213,11 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             tone,
             person,
             style,
+            format,
             memoryLinked,
         });
         void startGenerate(record, 0);
-    }, [memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
+    }, [format, memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
 
     const handleContinue = useCallback(() => {
         if (!active || generating) return;
@@ -182,6 +229,49 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         if (!active || generating) return;
         void startGenerate(active, active.chapters.length, withExtra ? extraDraft.trim() : "");
     }, [active, extraDraft, generating, startGenerate]);
+
+    const handleFinish = useCallback(() => {
+        finishRequestedRef.current = true;
+        abortRef.current?.abort();
+    }, []);
+
+    const handleRegenerate = useCallback(() => {
+        if (!active || generating) return;
+        const chapter = active.chapters[chapterIndex];
+        if (!chapter) return;
+        if (!window.confirm("重新生成这一幕？现有内容会被覆盖。")) return;
+        void startGenerate(active, chapterIndex, chapter.premise || "", "replace", chapter.id);
+    }, [active, chapterIndex, generating, startGenerate]);
+
+    const handleDeleteChapter = useCallback((chapterId: string) => {
+        if (!active || generating) return;
+        if (!window.confirm("删除这一幕？")) return;
+        const saved = deleteTheaterChapter(active, chapterId);
+        setActive(saved);
+        setChapterIndex((index) => Math.min(index, Math.max(0, saved.chapters.length - 1)));
+        refresh();
+    }, [active, generating, refresh]);
+
+    const handleShare = useCallback((character: Character) => {
+        if (!active) return;
+        const chapter = active.chapters[chapterIndex];
+        if (!chapter) return;
+        const session = createOrGetSession(character.id);
+        const plain = chapter.content
+            .replace(/<style[\s\S]*?<\/style>/gi, "")
+            .replace(/<[^>]*>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+        const body = plain.slice(0, 3000);
+        pushChatMessage({
+            sessionId: session.id,
+            role: "user",
+            content: `【小剧场分享 ·《${active.title}》· 第 ${chapterIndex + 1} 幕】\n（下面是我写的一段小剧场，你可以当作看过的故事）\n\n${body}${plain.length > 3000 ? "\n……（后面略）" : ""}`,
+        });
+        setShareNotice(`已分享到与「${character.name}」的私聊`);
+        setShareOpen(false);
+        window.setTimeout(() => setShareNotice(""), 4000);
+    }, [active, chapterIndex]);
 
     const handleOpen = useCallback((summary: TheaterSummary) => {
         const record = loadTheaterRecord(summary.id);
@@ -418,6 +508,27 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                     </section>
 
                     <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>排版</h3><span>Format</span></div>
+                        <div className={styles.chips}>
+                            {FORMATS.map((item) => (
+                                <button
+                                    key={item.value}
+                                    type="button"
+                                    className={`${styles.chip} ${format === item.value ? styles.chipActive : ""}`}
+                                    onClick={() => setFormat(item.value)}
+                                >
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                        {format === "html" ? (
+                            <p className={styles.hint} style={{ marginTop: 8 }}>
+                                HTML 卡片会模拟手机界面排版（聊天气泡、短信、便签等），在阅读页直接渲染；不支持脚本与外部资源。
+                            </p>
+                        ) : null}
+                    </section>
+
+                    <section className={styles.section}>
                         <div className={styles.sectionHead}><h3>与私聊记忆互通</h3><span>Memory</span></div>
                         <label className={styles.toggleRow}>
                             <span>{memoryLinked ? "开启：角色会记得你们在私聊里的事" : "关闭：只用人设和这篇世界书"}</span>
@@ -473,8 +584,30 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 <button type="button" className={styles.iconButton} onClick={handleBack} aria-label="返回">‹</button>
                 <div className={styles.readerTitle}>
                     <h1>{active?.title || "小剧场"}</h1>
-                    <span>{active?.characterName} · 第 {chapterIndex + 1} 幕{generating ? " · 生成中" : ""}</span>
+                    <span>
+                        {active?.characterName} · 第 {chapterIndex + 1} 幕
+                        {displayText ? ` · ${countTheaterChars(displayText)} 字` : ""}
+                        {generating ? " · 生成中" : ""}
+                    </span>
                 </div>
+                <button
+                    type="button"
+                    className={styles.iconButton}
+                    onClick={handleRegenerate}
+                    aria-label="重新生成"
+                    disabled={!chapter || generating}
+                >
+                    ↻
+                </button>
+                <button
+                    type="button"
+                    className={styles.iconButton}
+                    onClick={() => setShareOpen(true)}
+                    aria-label="分享到私聊"
+                    disabled={!chapter || generating}
+                >
+                    ↗
+                </button>
                 <button type="button" className={styles.iconButton} onClick={() => setFontOpen(true)} aria-label="字体">Aa</button>
                 <button type="button" className={styles.iconButton} onClick={() => setShowToc((value) => !value)} aria-label="目录">
                     ☰
@@ -500,12 +633,19 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             <article className={styles.reader}>
                 {displayText ? (
                     <>
-                        <div className={styles.prose}>
-                            {displayText.split(/\n{2,}/).map((paragraph, index) => (
-                                <p key={index}>{paragraph}</p>
-                            ))}
-                            {generating ? <span className={styles.cursor} /> : null}
-                        </div>
+                        {(chapter?.html || active?.format === "html") ? (
+                            <div
+                                className={styles.htmlCard}
+                                dangerouslySetInnerHTML={{ __html: sanitizeTheaterHtml(displayText) }}
+                            />
+                        ) : (
+                            <div className={styles.prose}>
+                                {displayText.split(/\n{2,}/).map((paragraph, index) => (
+                                    <p key={index}>{paragraph}</p>
+                                ))}
+                                {generating ? <span className={styles.cursor} /> : null}
+                            </div>
+                        )}
                         {!generating && chapter?.interrupted ? (
                             <p className={styles.interruptedNote}>这一幕生成中断，已保留上面的内容；点「续写下一幕」可以接着写。</p>
                         ) : null}
@@ -527,14 +667,20 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 >
                     ‹ 上一篇
                 </button>
-                <button
-                    type="button"
-                    className={styles.primarySmall}
-                    disabled={generating || !active}
-                    onClick={handleContinue}
-                >
-                    {generating ? "生成中…" : isLastChapter ? "续写下一幕" : "续写到最新"}
-                </button>
+                {generating ? (
+                    <button type="button" className={styles.primarySmall} onClick={handleFinish}>
+                        完成并保存
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        className={styles.primarySmall}
+                        disabled={!active}
+                        onClick={handleContinue}
+                    >
+                        {isLastChapter ? "续写下一幕" : "续写到最新"}
+                    </button>
+                )}
                 <button
                     type="button"
                     className={styles.ghost}
@@ -672,20 +818,73 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 <div className={styles.toc} onClick={() => setShowToc(false)}>
                     <div className={styles.tocPanel} onClick={(event) => event.stopPropagation()}>
                         <h3>目录</h3>
-                        {active.chapters.map((item, index) => (
+                        <div className={styles.tocActions}>
                             <button
-                                key={item.id}
                                 type="button"
-                                className={`${styles.tocItem} ${index === chapterIndex ? styles.tocItemActive : ""}`}
-                                onClick={() => { setChapterIndex(index); setShowToc(false); }}
+                                className={styles.ghost}
+                                disabled={generating || !chapter}
+                                onClick={() => { setShowToc(false); handleRegenerate(); }}
                             >
-                                <span>第 {index + 1} 幕</span>
-                                <small>{item.content.replace(/\s+/g, " ").slice(0, 26)}</small>
+                                重新生成本幕
                             </button>
+                            <button
+                                type="button"
+                                className={styles.ghost}
+                                disabled={generating || !chapter}
+                                onClick={() => { setShowToc(false); setShareOpen(true); }}
+                            >
+                                分享本幕
+                            </button>
+                        </div>
+                        {active.chapters.map((item, index) => (
+                            <div key={item.id} className={styles.tocRow}>
+                                <button
+                                    type="button"
+                                    className={`${styles.tocItem} ${index === chapterIndex ? styles.tocItemActive : ""}`}
+                                    onClick={() => { setChapterIndex(index); setShowToc(false); }}
+                                >
+                                    <span>第 {index + 1} 幕</span>
+                                    <small>{item.content.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").slice(0, 26)}</small>
+                                </button>
+                                <button
+                                    type="button"
+                                    className={styles.tocDelete}
+                                    aria-label="删除本幕"
+                                    onClick={() => handleDeleteChapter(item.id)}
+                                >
+                                    ×
+                                </button>
+                            </div>
                         ))}
                     </div>
                 </div>
             ) : null}
+
+            {shareOpen && active ? (
+                <div className={styles.sheetOverlay} onClick={() => setShareOpen(false)}>
+                    <div className={styles.sheet} onClick={(event) => event.stopPropagation()}>
+                        <h3>分享本幕给角色</h3>
+                        <p className={styles.sheetHint}>会作为一条私聊消息发给所选角色（超过 3000 字会截断）。</p>
+                        <div className={styles.shareList}>
+                            {characters.map((character) => (
+                                <button
+                                    key={character.id}
+                                    type="button"
+                                    className={styles.shareItem}
+                                    onClick={() => handleShare(character)}
+                                >
+                                    <span className={styles.characterAvatar}>
+                                        {character.avatar ? <img src={character.avatar} alt="" /> : initialOf(character.name)}
+                                    </span>
+                                    <span>{character.name}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            ) : null}
+
+            {shareNotice ? <div className={styles.toast}>{shareNotice}</div> : null}
         </div>
     );
 }

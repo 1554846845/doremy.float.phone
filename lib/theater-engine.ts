@@ -166,14 +166,20 @@ function buildMessages(
         `人称：${person}`,
         record.memoryLinked ? "记忆互通：开启（可以使用角色的核心/长期记忆）" : "记忆互通：关闭（只根据人设与这个世界已写的内容）",
         "",
-        "# 写作要求",
+        record.format === "html" ? "# 输出格式：HTML 卡片" : "# 写作要求",
         `文风：${STYLE_PROMPTS[record.style] || STYLE_PROMPTS.auto}`,
         ANTI_AI_STYLE,
-        "- 直接输出正文，不要标题、不要大纲、不要解释你在写什么。",
-        "- 对白用「」，心理活动用 *…*，场景切换单独一行用【】。",
+        record.format === "html"
+            ? "- 直接输出可渲染的 HTML 片段，不要标题、不要大纲、不要解释。"
+            : "- 直接输出正文，不要标题、不要大纲、不要解释你在写什么。",
+        record.format === "html"
+            ? "- 只输出一个 HTML 片段：不要 <html>/<head>/<script>，不要 markdown 代码围栏，不要解释。\n- 用内联 style 排版，模拟手机界面（聊天气泡、短信、日记、便签等），宽度 100%、字号 14–16px、浅色背景；不要外部图片/字体/链接。\n- 对白放在气泡里用“”，心理描写用「」，场景说明用【】。\n- 把这一段剧情讲完整，可以拆成多屏卡片。"
+            : "- 对白用“”，心理描写用「」，场景切换单独一行用【】。",
         requestedLength
             ? `- 目标长度约 ${requestedLength} 字，必须一次写完，不要因为篇幅长就压缩剧情或提前收尾；接近输出上限时停在自然句末，下一轮会接着写。`
-            : "- 1200—1800 字，节奏紧凑，结尾留一个自然的钩子，方便续写。",
+            : record.format === "html"
+                ? "- 以完整讲完这一段为准，通常 800—1500 字；结尾留一个钩子。"
+                : "- 1200—1800 字，节奏紧凑，结尾留一个自然的钩子，方便续写。",
         "- 不要出现 AI、提示词、设定集等元叙事。",
     ];
 
@@ -272,8 +278,8 @@ export async function streamTheaterChapter(
 
     // 用户明确要长文时，模型经常写到一半就收尾。这里按目标字数自动续 1–2 次，
     // 每次都从最后一句接着写，不重复前文。
-    if (requestedLength) {
-        for (let round = 0; round < 4 && text.length < requestedLength * 0.85; round += 1) {
+    if (requestedLength && record.format !== "html") {
+        for (let round = 0; round < 6 && text.length < requestedLength * 0.9; round += 1) {
             const tail = text.slice(-1200);
             const continueMessages = [
                 messages[0],
