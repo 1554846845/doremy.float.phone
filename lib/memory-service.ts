@@ -24,6 +24,8 @@ export async function retrieveMemoriesForPrompt(
     if (longTermEntries.length === 0 || !currentContext.trim()) return [];
 
     const budget = config.longTermTokenBudget;
+    const injectLimit = Math.max(0, Number(config.maxInjectedMemories) || 0);
+    const applyLimit = (entries: MemoryEntry[]) => (injectLimit > 0 ? entries.slice(0, injectLimit) : entries);
 
     // Calculate total tokens for all entries
     let totalTokens = 0;
@@ -33,7 +35,7 @@ export async function retrieveMemoriesForPrompt(
 
     // Strategy 1: all fit within budget → return all
     if (totalTokens <= budget) {
-        return longTermEntries;
+        return applyLimit(longTermEntries);
     }
 
     // Strategy 2: vector recall enabled + embedding API configured → vector search, fill by relevance
@@ -48,7 +50,7 @@ export async function retrieveMemoriesForPrompt(
                     score: cosineSimilarity(queryEmbedding, entry.embedding!),
                 }));
                 scored.sort((a, b) => b.score - a.score);
-                return fillByBudget(scored.map(s => s.entry), budget);
+                return applyLimit(fillByBudget(scored.map(s => s.entry), budget));
             }
         }
     }
@@ -57,7 +59,7 @@ export async function retrieveMemoriesForPrompt(
     const sorted = [...longTermEntries].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    return fillByBudget(sorted, budget);
+    return applyLimit(fillByBudget(sorted, budget));
 }
 
 export async function retrieveCoreMemoriesForPrompt(

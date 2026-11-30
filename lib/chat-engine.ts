@@ -77,6 +77,7 @@ import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./t
 import { formatToolsForPrompt, formatToolSchema } from "./tool-prompt";
 import { parseToolCalls, parseToolFetches, executeToolCalls, formatToolResults, resolveToolCallDisplayName } from "./tool-executor";
 import { compactToolResultText } from "./tool-result-compact";
+import { loadChatContextSettings, trimHistoryForPrompt } from "./chat-context-settings";
 import type { ToolCall, ToolResult } from "./tool-executor";
 import { getCustomStickerNames, getCustomStickerExample } from "./custom-sticker-storage";
 import { formatCustomAppChatDirectivesForPrompt } from "./custom-app-chat-directives";
@@ -2033,7 +2034,10 @@ export async function buildChatPromptMessages(
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     // 多图必须在 prepareShortTermContext 之前展开：后者的 unifiedRecentItems 下标
     // 指向传入的 history 数组；先展开才能保证下标和最终 promptHistory 一致。
-    const historyForPromptExpanded = expandVisionImageHistoryForPrompt(historyForPrompt);
+    const historyForPromptExpanded = trimHistoryForPrompt(
+        expandVisionImageHistoryForPrompt(historyForPrompt),
+        loadChatContextSettings().maxHistoryMessages,
+    );
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPromptExpanded,
         includeDirectChatEntries: options?.includeDirectChatEntries ?? isOfflineMode,
