@@ -52,6 +52,8 @@ export type TheaterReaderPrefs = {
     fontSize: number;
     family: "serif" | "sans" | "system";
     lineHeight: number;
+    color: string;
+    paper: string;
 };
 
 const PREFS_KEY = "ai_phone_theater_prefs_v1";
@@ -60,6 +62,8 @@ export const DEFAULT_THEATER_READER_PREFS: TheaterReaderPrefs = {
     fontSize: 17,
     family: "serif",
     lineHeight: 2,
+    color: "#211f1c",
+    paper: "#f7f3ec",
 };
 
 export function loadTheaterReaderPrefs(): TheaterReaderPrefs {
@@ -68,10 +72,14 @@ export function loadTheaterReaderPrefs(): TheaterReaderPrefs {
     const fontSize = Number(raw.fontSize);
     const lineHeight = Number(raw.lineHeight);
     const family = raw.family === "sans" || raw.family === "system" || raw.family === "serif" ? raw.family : "serif";
+    const color = typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : DEFAULT_THEATER_READER_PREFS.color;
+    const paper = typeof raw.paper === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.paper) ? raw.paper : DEFAULT_THEATER_READER_PREFS.paper;
     return {
         fontSize: Number.isFinite(fontSize) ? Math.max(13, Math.min(24, Math.round(fontSize))) : DEFAULT_THEATER_READER_PREFS.fontSize,
         lineHeight: Number.isFinite(lineHeight) ? Math.max(1.5, Math.min(2.6, lineHeight)) : DEFAULT_THEATER_READER_PREFS.lineHeight,
         family,
+        color,
+        paper,
     };
 }
 

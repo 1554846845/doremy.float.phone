@@ -34,6 +34,8 @@ type View = "list" | "compose" | "reader";
 const TONES: TheaterTone[] = ["warm", "sweet", "angst", "auto"];
 const PERSONS: TheaterPerson[] = ["auto", "third", "first_char", "first_user"];
 const STYLES: TheaterStyle[] = ["auto", "restrained", "delicate", "cinematic"];
+const READER_COLORS = ["#211f1c", "#5b4636", "#6e6a64", "#2b3a55", "#7a2e2e", "#f5efe4"];
+const READER_PAPERS = ["#f7f3ec", "#ffffff", "#efe9df", "#e8eef0", "#1f1d1a"];
 
 function formatTime(value: string): string {
     const date = new Date(value);
@@ -444,6 +446,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     }
 
     // ── 阅读 / 流式页 ───────────────────────────────────
+    const darkPaper = prefs.paper === "#1f1d1a";
     const readerStyle = {
         "--th-reader-size": `${prefs.fontSize}px`,
         "--th-reader-family": prefs.family === "sans"
@@ -452,6 +455,12 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 ? "system-ui,-apple-system,sans-serif"
                 : `"Songti SC","Noto Serif CJK SC",Georgia,serif`,
         "--th-reader-line": String(prefs.lineHeight),
+        "--th-reader-color": prefs.color,
+        "--th-bg": prefs.paper,
+        "--th-text": darkPaper ? "#f5efe4" : "#211f1c",
+        "--th-sub": darkPaper ? "rgba(245,239,228,0.62)" : "rgba(33,31,28,0.55)",
+        "--th-line": darkPaper ? "rgba(245,239,228,0.16)" : "rgba(33,31,28,0.1)",
+        "--th-card": darkPaper ? "#2a2723" : "#fffdf8",
     } as CSSProperties;
 
     const chapter = active?.chapters[chapterIndex];
@@ -583,6 +592,44 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                                         {value.toFixed(1)}
                                     </button>
                                 ))}
+                            </div>
+                        </div>
+                        <div className={styles.fontRow}>
+                            <span className={styles.fontLabel}>字色</span>
+                            <div className={styles.chips}>
+                                {READER_COLORS.map((value) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        className={`${styles.swatch} ${prefs.color === value ? styles.swatchActive : ""}`}
+                                        style={{ background: value }}
+                                        aria-label={`字色 ${value}`}
+                                        onClick={() => updatePrefs({ color: value })}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                        <div className={styles.fontRow}>
+                            <span className={styles.fontLabel}>纸张</span>
+                            <div className={styles.chips}>
+                                {READER_PAPERS.map((value) => {
+                                    const dark = value === "#1f1d1a";
+                                    return (
+                                        <button
+                                            key={value}
+                                            type="button"
+                                            className={`${styles.swatch} ${prefs.paper === value ? styles.swatchActive : ""}`}
+                                            style={{ background: value }}
+                                            aria-label={`纸张 ${value}`}
+                                            onClick={() => updatePrefs({
+                                                paper: value,
+                                                ...(dark
+                                                    ? { color: "#f5efe4" }
+                                                    : (prefs.color === "#f5efe4" ? { color: "#211f1c" } : {})),
+                                            })}
+                                        />
+                                    );
+                                })}
                             </div>
                         </div>
                         <div className={styles.sheetActions}>

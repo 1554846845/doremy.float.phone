@@ -510,12 +510,14 @@
     padding: 26px 24px 110px;
 }
 
-.prose {
-    font-size: var(--th-reader-size, 16px);
-    line-height: var(--th-reader-line, 2);
-    font-family: var(--th-reader-family, "Songti SC", "Noto Serif CJK SC", Georgia, serif);
+.prose,
+.prose p {
+    /* 用 !important 盖掉全局字体/字号设置，保证小剧场独立。 */
+    font-size: var(--th-reader-size, 16px) !important;
+    line-height: var(--th-reader-line, 2) !important;
+    font-family: var(--th-reader-family, "Songti SC", "Noto Serif CJK SC", Georgia, serif) !important;
+    color: var(--th-reader-color, var(--th-text)) !important;
     letter-spacing: 0.3px;
-    color: var(--th-text);
 }
 
 .prose p {
@@ -761,4 +763,16 @@
     font-size: 11.5px;
     line-height: 1.7;
     color: var(--th-sub);
+}
+.swatch {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 1px solid var(--th-line);
+    cursor: pointer;
+    padding: 0;
+}
+
+.swatchActive {
+    box-shadow: 0 0 0 2px var(--th-bg), 0 0 0 3px var(--th-text);
 }
