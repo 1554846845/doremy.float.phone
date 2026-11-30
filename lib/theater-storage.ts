@@ -18,6 +18,8 @@ export type TheaterChapter = {
     continuedFrom?: string;
     /** 这一幕额外补的梗（续写时用户临时写的）。 */
     premise?: string;
+    /** 生成被中断时保留的半截正文，阅读页会提示可续写。 */
+    interrupted?: boolean;
 };
 
 export type TheaterRecord = {
@@ -200,7 +202,7 @@ export function createTheaterRecord(input: {
 export function appendTheaterChapter(
     record: TheaterRecord,
     content: string,
-    options?: { title?: string; continuedFrom?: string; premise?: string },
+    options?: { title?: string; continuedFrom?: string; premise?: string; interrupted?: boolean },
 ): TheaterRecord {
     const now = new Date().toISOString();
     const chapter: TheaterChapter = {
@@ -212,6 +214,7 @@ export function appendTheaterChapter(
         updatedAt: now,
         continuedFrom: options?.continuedFrom,
         premise: options?.premise,
+        interrupted: options?.interrupted,
     };
     return saveTheaterRecord({ ...record, chapters: [...record.chapters, chapter] });
 }

@@ -135,7 +135,21 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             refresh();
         } catch (err) {
             if (controller.signal.aborted) return;
-            setError(err instanceof Error ? err.message : String(err));
+            const message = err instanceof Error ? err.message : String(err);
+            const partial = streamRef.current.trim();
+            if (partial) {
+                // 超时/中断时把已经吐出来的正文落库，不能让用户白等。
+                const saved = appendTheaterChapter(record, partial, {
+                    premise: extraPremise.trim() || undefined,
+                    interrupted: true,
+                });
+                setActive(saved);
+                setChapterIndex(saved.chapters.length - 1);
+                setStreamingText("");
+                setError(`${message}（已保留 ${partial.length} 字，点「续写下一幕」接着写）`);
+            } else {
+                setError(message);
+            }
         } finally {
             setGenerating(false);
             abortRef.current = null;
@@ -461,7 +475,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             {error ? (
                 <div className={styles.errorBar}>
                     <span>{error}</span>
-                    <button type="button" onClick={() => active && startGenerate(active, chapterIndex)}>重试</button>
+                    <button type="button" onClick={() => active && startGenerate(active, active.chapters.length)}>接着写</button>
                 </div>
             ) : null}
 
@@ -476,12 +490,17 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
 
             <article className={styles.reader}>
                 {displayText ? (
-                    <div className={styles.prose}>
-                        {displayText.split(/\n{2,}/).map((paragraph, index) => (
-                            <p key={index}>{paragraph}</p>
-                        ))}
-                        {generating ? <span className={styles.cursor} /> : null}
-                    </div>
+                    <>
+                        <div className={styles.prose}>
+                            {displayText.split(/\n{2,}/).map((paragraph, index) => (
+                                <p key={index}>{paragraph}</p>
+                            ))}
+                            {generating ? <span className={styles.cursor} /> : null}
+                        </div>
+                        {!generating && chapter?.interrupted ? (
+                            <p className={styles.interruptedNote}>这一幕生成中断，已保留上面的内容；点「续写下一幕」可以接着写。</p>
+                        ) : null}
+                    </>
                 ) : (
                     <div className={styles.readerLoading}>
                         <span className={styles.loadingDot} />

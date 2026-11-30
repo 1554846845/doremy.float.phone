@@ -230,7 +230,8 @@ export async function streamTheaterChapter(
         appId: "chat",
         appTags: ["chat"],
         signal: options.signal,
-        requestTimeoutMs: 180_000,
+        // 长文一次可能要几分钟：超时放宽到 10 分钟；真超时也会保留已写部分。
+        requestTimeoutMs: 600_000,
     };
     const callbacks = {
         onDelta: (text: string) => options.onDelta?.(text),
