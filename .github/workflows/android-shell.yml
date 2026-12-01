@@ -118,4 +118,6 @@ jobs:
             exit 0
           fi
           git commit -m "chore: publish float shell 1.0.31 apk"
-          git push
+          # actions/checkout 默认是 detached HEAD，直接 git push 会报
+          # "not currently on a branch"，必须显式推到 main。
+          git push origin HEAD:main
