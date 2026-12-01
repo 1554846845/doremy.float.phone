@@ -585,8 +585,44 @@ private fun shellOriginRule(): String? {
     val port = if (uri.port >= 0 && uri.port != defaultPort) ":${uri.port}" else ""
     return "$scheme://$host$port"
 }
-private fun secureBridgeBootstrapScript(): String {
-    val nonceJson = org.json.JSONObject.quote(bridgeNonce)
+/**
+ * 1.0.31 一次性清理旧版 Service Worker / CacheStorage。
+ *
+ * 背景：网页部署换 hash 后，旧 HTML 会去请求已经被删掉的 chunk，
+ * 表现为「Loading chunk ... failed」。Android 设置里的「清除缓存」
+ * 只清 HTTP 缓存，清不掉 CacheStorage / Service Worker，所以这里
+ * 在页面加载完成后执行一次 JS：删掉所有 cache、注销 SW，然后带
+ * 时间戳重载。只动缓存，不动 IndexedDB / localStorage（聊天记录还在）。
+ */
+private fun maybePurgeStaleWebCache(view: WebView) {
+    val prefs = getSharedPreferences("float_startup_diagnostics", Context.MODE_PRIVATE)
+    if (prefs.getString("cache_purge_version", null) == VERSION) return
+    prefs.edit().putString("cache_purge_version", VERSION).apply()
+    val script = """
+        (function () {
+          try {
+            if (window.caches && caches.keys) {
+              caches.keys().then(function (keys) {
+                keys.forEach(function (key) { caches.delete(key); });
+              }).catch(function () {});
+            }
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                regs.forEach(function (reg) { reg.unregister(); });
+              }).catch(function () {});
+            }
+          } catch (ignored) {}
+          setTimeout(function () {
+            try {
+              location.replace(location.pathname + '?fresh=' + Date.now());
+            } catch (ignored) {}
+          }, 1500);
+        })();
+    """.trimIndent()
+    view.evaluateJavascript(script, null)
+}
+
+private fun secureBridgeBootstrapScript(): String {    val nonceJson = org.json.JSONObject.quote(bridgeNonce)
     return """
         (function () {
           if (window !== window.top) return;
@@ -1262,6 +1298,7 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
                     trustedShellUrl = url
                     HarnessAgent.updateUrl(url)
                     HarnessAgent.start(this@MainActivity, view)
+                    maybePurgeStaleWebCache(view)
                     getSharedPreferences("float_startup_diagnostics", Context.MODE_PRIVATE)
                         .edit()
                         .putBoolean("launch_in_progress", false)

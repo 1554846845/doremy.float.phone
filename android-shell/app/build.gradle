@@ -43,8 +43,10 @@ android {
         // 1.0.29：AndroidShell / PhoneWidget 使用顶层 nonce 桥，第三方 iframe 无法调用原生能力。
         // 1.0.30：WebView UA 改回标准 Chrome（去掉 FloatShell/ 尾巴），避免 Vercel 风控
         //         把 App 当成机器人返回 705；壳内识别改用 document-start 注入的全局标记。
-        versionCode 29
-        versionName "1.0.30"
+        // 1.0.31：安装后一次性清理旧 Service Worker/CacheStorage，修复部署换 hash 后
+        //         旧 HTML 请求已删除 chunk 导致的「Loading chunk ... failed」。
+        versionCode 30
+        versionName "1.0.31"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 
