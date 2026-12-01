@@ -15,7 +15,7 @@ on:
     paths: ["android-shell/**", ".github/workflows/android-shell.yml", "scripts/check-android-permissions.mjs", "!android-shell/**/*.md"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -101,3 +101,21 @@ jobs:
         with:
           name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk
+
+      # Artifact 下载需要登录 GitHub，手机端很麻烦；发布到站点 public/ 后
+      # 手机直接打开 https://站点/downloads/float-shell-<版本>.apk 就能装。
+      - name: Publish signed APK to site downloads
+        if: ${{ env.SHELL_KEYSTORE_FILE != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p public/downloads
+          cp android-shell/app/build/outputs/apk/release/app-release.apk public/downloads/float-shell-1.0.31.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/float-shell-1.0.31.apk
+          if git diff --cached --quiet; then
+            echo "APK unchanged, nothing to publish."
+            exit 0
+          fi
+          git commit -m "chore: publish float shell 1.0.31 apk"
+          git push
