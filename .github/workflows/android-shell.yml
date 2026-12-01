@@ -112,7 +112,8 @@ jobs:
           cp android-shell/app/build/outputs/apk/release/app-release.apk public/downloads/float-shell-1.0.31.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/downloads/float-shell-1.0.31.apk
+          # .gitignore 里有 *.apk，必须 -f 才能把安装包提交进去。
+          git add -f public/downloads/float-shell-1.0.31.apk
           if git diff --cached --quiet; then
             echo "APK unchanged, nothing to publish."
             exit 0
