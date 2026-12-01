@@ -5,7 +5,7 @@
 import { kvGet, kvSet } from "./kv-db";
 
 export type TheaterTone = "warm" | "sweet" | "angst" | "auto";
-export type TheaterStyle = "auto" | "restrained" | "delicate" | "cinematic";
+export type TheaterStyle = "auto" | "restrained" | "delicate" | "cinematic" | "custom";
 export type TheaterFormat = "text" | "html";
 export type TheaterPerson = "auto" | "third" | "first_char" | "first_user";
 
@@ -23,6 +23,8 @@ export type TheaterChapter = {
     interrupted?: boolean;
     /** 这一幕是 HTML 卡片排版而不是纯文本。 */
     html?: boolean;
+    /** 这一幕的剧情提要，供后续幕次防止重复与混乱。 */
+    summary?: string;
 };
 
 export type TheaterRecord = {
@@ -35,6 +37,8 @@ export type TheaterRecord = {
     person: TheaterPerson;
     style: TheaterStyle;
     format: TheaterFormat;
+    /** 自定义文风原文（style=custom 时注入提示词）。 */
+    customStyleText?: string;
     memoryLinked: boolean;
     chapters: TheaterChapter[];
     createdAt: string;
@@ -106,6 +110,7 @@ export const THEATER_STYLE_LABELS: Record<TheaterStyle, string> = {
     restrained: "克制",
     delicate: "细腻",
     cinematic: "电影感",
+    custom: "自定义",
 };
 
 export const THEATER_PERSON_LABELS: Record<TheaterPerson, string> = {
@@ -192,6 +197,8 @@ export function createTheaterRecord(input: {
     person: TheaterPerson;
     style: TheaterStyle;
     format: TheaterFormat;
+    /** 自定义文风原文（style=custom 时注入提示词）。 */
+    customStyleText?: string;
     memoryLinked: boolean;
     title?: string;
 }): TheaterRecord {
@@ -207,6 +214,7 @@ export function createTheaterRecord(input: {
         person: input.person,
         style: input.style || "auto",
         format: input.format || "text",
+        customStyleText: (input.customStyleText || "").trim().slice(0, 12000) || undefined,
         memoryLinked: input.memoryLinked,
         chapters: [],
         createdAt: now,
@@ -217,7 +225,7 @@ export function createTheaterRecord(input: {
 export function appendTheaterChapter(
     record: TheaterRecord,
     content: string,
-    options?: { title?: string; continuedFrom?: string; premise?: string; interrupted?: boolean; html?: boolean },
+    options?: { title?: string; continuedFrom?: string; premise?: string; interrupted?: boolean; html?: boolean; summary?: string },
 ): TheaterRecord {
     const now = new Date().toISOString();
     const chapter: TheaterChapter = {
@@ -231,6 +239,7 @@ export function appendTheaterChapter(
         premise: options?.premise,
         interrupted: options?.interrupted,
         html: options?.html,
+        summary: options?.summary,
     };
     return saveTheaterRecord({ ...record, chapters: [...record.chapters, chapter] });
 }
@@ -260,6 +269,15 @@ export function replaceTheaterChapter(
             interrupted: options?.interrupted,
             html: options?.html ?? chapter.html,
         }
+        : chapter);
+    return saveTheaterRecord({ ...record, chapters });
+}
+
+export function updateTheaterChapterSummary(record: TheaterRecord, chapterId: string, summary: string): TheaterRecord {
+    const value = summary.replace(/\s+/g, " ").trim().slice(0, 600);
+    if (!value) return record;
+    const chapters = record.chapters.map((chapter) => chapter.id === chapterId
+        ? { ...chapter, summary: value }
         : chapter);
     return saveTheaterRecord({ ...record, chapters });
 }

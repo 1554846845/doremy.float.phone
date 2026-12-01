@@ -52,6 +52,7 @@ const STYLE_PROMPTS: Record<TheaterStyle, string> = {
     restrained: "白描、克制：短句为主，少用形容词和比喻，情绪藏在动作、停顿和物件里，不替读者总结感受。",
     delicate: "细腻：重视感官细节（声音、光线、触感、气味）与心理层次，但每处细节都要推进关系或情绪，不堆砌。",
     cinematic: "电影感：像写分镜，重视画面调度、空间关系与留白；场景切换干脆，对白短，动作有镜头感。",
+    custom: "严格模仿用户提供的文风样本：语感、节奏、用词与句式都贴近样本，但不要照抄样本内容。",
 };
 
 const ANTI_AI_STYLE = [
@@ -138,10 +139,13 @@ function buildMessages(
 ): Array<{ role: "system" | "user"; content: string }> {
     const tone = TONE_PROMPTS[record.tone] || TONE_PROMPTS.auto;
     const person = personPrompt(record.person, characterName, userName);
-    const previous = record.chapters
-        .slice(Math.max(0, chapterIndex - MAX_PREVIOUS_CHAPTERS), chapterIndex)
-        .map((chapter) => `【第 ${chapter.index + 1} 幕】\n${chapter.content.slice(-MAX_PREVIOUS_CHAPTER_CHARS)}`)
-        .join("\n\n");
+    const previousChapters = record.chapters.slice(Math.max(0, chapterIndex - 8), chapterIndex);
+    const previous = previousChapters
+        .map((chapter) => `【第 ${chapter.index + 1} 幕提要】${chapter.summary || chapter.content.replace(/<[^>]*>/g, " ").slice(-700)}`)
+        .join("\n");
+    const lastTail = chapterIndex > 0
+        ? record.chapters[chapterIndex - 1].content.replace(/<[^>]*>/g, " ").slice(-MAX_PREVIOUS_CHAPTER_CHARS)
+        : "";
 
     const currentPremise = [record.premise, extraPremise].filter((item) => item && item.trim()).join("\n这一幕新增的梗：");
 
@@ -159,6 +163,7 @@ function buildMessages(
         "- 可以改变身份、时代、关系起点、相遇方式，但角色的性格、说话方式、核心欲望不能变。",
         "- 不引用未在本篇出现的剧情；只有下面「记忆」里的内容才可以当作既定事实。",
         "- 不替用户做重大决定，不替用户说话；用户的行为只在必要时用一句话带过。",
+        "- 前情提要里已经发生的事件、说过的对白，禁止重复、禁止换个说法再写一遍；每一幕必须推进新事件。",
         "",
         "# 本篇设定",
         `梗：${currentPremise}`,
@@ -167,7 +172,9 @@ function buildMessages(
         record.memoryLinked ? "记忆互通：开启（可以使用角色的核心/长期记忆）" : "记忆互通：关闭（只根据人设与这个世界已写的内容）",
         "",
         record.format === "html" ? "# 输出格式：HTML 卡片" : "# 写作要求",
-        `文风：${STYLE_PROMPTS[record.style] || STYLE_PROMPTS.auto}`,
+        record.style === "custom" && record.customStyleText
+            ? `文风：必须严格模仿下面这段样本的语感、节奏、用词和句式；只学写法，不要照抄它的内容：\n${record.customStyleText.slice(0, 6000)}`
+            : `文风：${STYLE_PROMPTS[record.style] || STYLE_PROMPTS.auto}`,
         ANTI_AI_STYLE,
         record.format === "html"
             ? "- 直接输出可渲染的 HTML 片段，不要标题、不要大纲、不要解释。"
@@ -190,7 +197,10 @@ function buildMessages(
         systemParts.push("", "# 角色记忆（用户允许互通）", memoryText.trim());
     }
     if (previous.trim()) {
-        systemParts.push("", "# 前情（上一幕结尾）", previous);
+        systemParts.push("", "# 前情提要（已发生的事，禁止重复）", previous);
+    }
+    if (lastTail.trim()) {
+        systemParts.push("", "# 上一幕结尾（从这里接着写，不要复述）", lastTail);
     }
 
     const instruction = chapterIndex === 0
@@ -338,4 +348,23 @@ export async function generateTheaterTitle(record: TheaterRecord, firstChapter: 
         .slice(0, 12)
         .trim();
     return title;
+}
+
+/** 为每一幕生成 3—5 句剧情提要，供后续幕次防重复与保持连贯。 */
+export async function generateTheaterSummary(record: TheaterRecord, chapterText: string): Promise<string> {
+    const { character, config, preset } = resolveRuntime(record.characterId);
+    const plain = chapterText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (!plain) return "";
+    const raw = await sendLLMRequest(
+        config,
+        preset,
+        [
+            { role: "system", content: "你是剧情编辑。用 3—5 句话概括这一幕新发生的事件、关系变化和结尾状态；只输出摘要，不要评价，不要重复原文对白。" },
+            { role: "user", content: `角色：${character.name}\n本剧梗：${record.premise}\n正文：\n${plain.slice(0, 5000)}` },
+        ] as Parameters<typeof sendLLMRequest>[2],
+        [],
+        { characterName: character.name },
+        { appId: "chat", appTags: ["chat"], requestTimeoutMs: 60_000, skipOutputRegex: true },
+    );
+    return String(raw || "").replace(/\s+/g, " ").trim().slice(0, 600);
 }

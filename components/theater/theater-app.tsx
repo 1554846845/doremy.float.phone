@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
-import { streamTheaterChapter, generateTheaterTitle } from "@/lib/theater-engine";
+import JSZip from "jszip";
+import { streamTheaterChapter, generateTheaterTitle, generateTheaterSummary } from "@/lib/theater-engine";
 import {
     addTheaterPromptToLibrary,
     appendTheaterChapter,
@@ -16,6 +17,7 @@ import {
     loadTheaterReaderPrefs,
     loadTheaterRecord,
     replaceTheaterChapter,
+    updateTheaterChapterSummary,
     DEFAULT_THEATER_READER_PREFS,
     saveTheaterReaderPrefs,
     saveTheaterPromptLibrary,
@@ -32,13 +34,35 @@ import {
     type TheaterTone,
 } from "@/lib/theater-storage";
 import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
+import { storeMediaBase64 } from "@/lib/media-cache-storage";
 import styles from "./theater-app.module.css";
 
 type View = "list" | "compose" | "reader";
 
 const TONES: TheaterTone[] = ["warm", "sweet", "angst", "auto"];
 const PERSONS: TheaterPerson[] = ["auto", "third", "first_char", "first_user"];
-const STYLES: TheaterStyle[] = ["auto", "restrained", "delicate", "cinematic"];
+const STYLES: TheaterStyle[] = ["auto", "restrained", "delicate", "cinematic", "custom"];
+
+async function readStyleDocument(file: File): Promise<string> {
+    const name = file.name.toLowerCase();
+    if (name.endsWith(".docx")) {
+        const zip = await JSZip.loadAsync(file);
+        const xml = await zip.file("word/document.xml")?.async("string");
+        if (!xml) return "";
+        return xml
+            .replace(/<w:tab[^>]*\/>/g, "\t")
+            .replace(/<\/w:p>/g, "\n")
+            .replace(/<[^>]+>/g, "")
+            .replace(/&amp;/g, "&")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&quot;/g, "\"")
+            .replace(/&apos;/g, "'")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+    }
+    return (await file.text()).trim();
+}
 const FORMATS: { value: TheaterFormat; label: string }[] = [
     { value: "text", label: "纯文本" },
     { value: "html", label: "HTML 卡片" },
@@ -85,6 +109,8 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [tone, setTone] = useState<TheaterTone>("auto");
     const [person, setPerson] = useState<TheaterPerson>("auto");
     const [style, setStyle] = useState<TheaterStyle>("auto");
+    const [customStyleText, setCustomStyleText] = useState("");
+    const styleFileRef = useRef<HTMLInputElement>(null);
     const [format, setFormat] = useState<TheaterFormat>("text");
     const [memoryLinked, setMemoryLinked] = useState(true);
 
@@ -174,14 +200,19 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             setChapterIndex(mode === "replace" ? index : saved.chapters.length - 1);
             setStreamingText("");
             setGenerating(false);
-            if (index === 0) {
-                // 第一幕先落库显示，再异步起标题；起名失败不影响正文。
-                try {
-                    const title = await generateTheaterTitle(saved, text);
-                    saved = updateTheaterTitle(saved, title);
-                    setActive(saved);
-                } catch { /* ignore */ }
-            }
+            const savedChapterId = mode === "replace" && replaceChapterId
+                ? replaceChapterId
+                : saved.chapters[saved.chapters.length - 1]?.id;
+            try {
+                // 标题与剧情提要都只是锦上添花，失败不影响正文。
+                const [title, summary] = await Promise.all([
+                    index === 0 ? generateTheaterTitle(saved, text) : Promise.resolve(""),
+                    savedChapterId ? generateTheaterSummary(saved, text) : Promise.resolve(""),
+                ]);
+                if (title) saved = updateTheaterTitle(saved, title);
+                if (summary && savedChapterId) saved = updateTheaterChapterSummary(saved, savedChapterId, summary);
+                setActive(saved);
+            } catch { /* ignore */ }
             refresh();
         } catch (err) {
             const partial = streamRef.current.trim();
@@ -214,10 +245,11 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             person,
             style,
             format,
+            customStyleText: style === "custom" ? customStyleText : undefined,
             memoryLinked,
         });
         void startGenerate(record, 0);
-    }, [format, memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
+    }, [customStyleText, format, memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
 
     const handleContinue = useCallback(() => {
         if (!active || generating) return;
@@ -252,7 +284,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         refresh();
     }, [active, generating, refresh]);
 
-    const handleShare = useCallback((character: Character) => {
+    const handleShare = useCallback(async (character: Character) => {
         if (!active) return;
         const chapter = active.chapters[chapterIndex];
         if (!chapter) return;
@@ -262,12 +294,35 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             .replace(/<[^>]*>/g, " ")
             .replace(/\s+/g, " ")
             .trim();
-        const body = plain.slice(0, 3000);
-        pushChatMessage({
-            sessionId: session.id,
-            role: "user",
-            content: `【小剧场分享 ·《${active.title}》· 第 ${chapterIndex + 1} 幕】\n（下面是我写的一段小剧场，你可以当作看过的故事）\n\n${body}${plain.length > 3000 ? "\n……（后面略）" : ""}`,
-        });
+        const fileName = `theater-${active.id.slice(-6)}-${chapterIndex + 1}.md`;
+        const content = `# ${active.title}\n\n${plain}`;
+        try {
+            const base64 = btoa(unescape(encodeURIComponent(content)));
+            const stored = await storeMediaBase64(base64, "text/markdown");
+            pushChatMessage({
+                sessionId: session.id,
+                role: "user",
+                content: `[File] ${fileName}`,
+                mediaType: "media_file",
+                mediaUrl: stored.ref,
+                mediaData: {
+                    fileName,
+                    fileType: "file",
+                    fileExt: "md",
+                    mimeType: "text/markdown",
+                    label: fileName,
+                    fileText: plain.slice(0, 10000),
+                    fileTextTruncated: plain.length > 10000,
+                    fileSize: content.length,
+                },
+            });
+        } catch {
+            pushChatMessage({
+                sessionId: session.id,
+                role: "user",
+                content: plain.slice(0, 3000),
+            });
+        }
         setShareNotice(`已分享到与「${character.name}」的私聊`);
         setShareOpen(false);
         window.setTimeout(() => setShareNotice(""), 4000);
@@ -505,6 +560,41 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                                 </button>
                             ))}
                         </div>
+                        {style === "custom" ? (
+                            <div style={{ marginTop: 10 }}>
+                                <textarea
+                                    className={styles.textarea}
+                                    style={{ minHeight: 96 }}
+                                    maxLength={12000}
+                                    value={customStyleText}
+                                    placeholder="粘贴一段你喜欢的文风样本，或导入 docx / txt 文档。生成时会严格模仿它的语感、节奏和用词。"
+                                    onChange={(event) => setCustomStyleText(event.target.value)}
+                                />
+                                <div className={styles.inlineActions} style={{ gap: 10, alignItems: "center" }}>
+                                    <span className={styles.hint}>{customStyleText.length} 字</span>
+                                    <button type="button" className={styles.ghost} onClick={() => styleFileRef.current?.click()}>
+                                        导入 docx / txt
+                                    </button>
+                                </div>
+                                <input
+                                    ref={styleFileRef}
+                                    type="file"
+                                    accept=".docx,.txt,.md"
+                                    style={{ display: "none" }}
+                                    onChange={async (event) => {
+                                        const file = event.target.files?.[0];
+                                        event.target.value = "";
+                                        if (!file) return;
+                                        try {
+                                            const text = await readStyleDocument(file);
+                                            if (text) setCustomStyleText(text.slice(0, 12000));
+                                        } catch {
+                                            window.alert("文档读取失败，试试 txt 或另存为 docx 后再导入。");
+                                        }
+                                    }}
+                                />
+                            </div>
+                        ) : null}
                     </section>
 
                     <section className={styles.section}>
@@ -871,7 +961,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                                     key={character.id}
                                     type="button"
                                     className={styles.shareItem}
-                                    onClick={() => handleShare(character)}
+                                    onClick={() => void handleShare(character)}
                                 >
                                     <span className={styles.characterAvatar}>
                                         {character.avatar ? <img src={character.avatar} alt="" /> : initialOf(character.name)}
