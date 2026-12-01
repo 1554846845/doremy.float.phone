@@ -4930,9 +4930,10 @@ async function mcpRequest(
     const proxyMethod = useSse ? "SSE_REQUEST" : "POST";
 
     let res: { status: number; text: string; headers: Record<string, string> };
-    // 默认浏览器直连：发布笔记这类长任务走 /api/tool-proxy 会被 Vercel 的 120s 函数上限掐断。
-    // 直连失败（远程 MCP 没开 CORS、混合内容等）再退回代理，并记住该地址。
-    const canDirect = (directFetch ?? true) && !useSse && !_mcpDirectBlocked.has(serverUrl);
+    // 默认仍走 /api/tool-proxy：手机不一定能直连到电脑的 Tailscale/Funnel 地址，
+    // 直连失败时 fetch 会一直挂到系统超时（表现为“所有工具都超时”）。
+    // 需要直连（例如发布笔记超过 Vercel 120s 上限）时，在 MCP 设置里手动打开「直连」。
+    const canDirect = (directFetch ?? false) && !useSse && !_mcpDirectBlocked.has(serverUrl);
     if (canDirect) {
         try {
             res = await directMcpFetch(serverUrl, { headers, body, signal });
