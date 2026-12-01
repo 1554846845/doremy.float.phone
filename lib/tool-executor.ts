@@ -4787,6 +4787,8 @@ const MCP_OAUTH_DISCOVERY_TIMEOUT_MS = 8000;
 // In-memory caches
 const _mcpSessions = new Map<string, string>(); // serverId → sessionId
 const _mcpSseEndpoints = new Map<string, string>(); // serverId → resolved message endpoint URL
+// 直连失败（服务端没开 CORS / 混合内容）后记住，后续请求直接用代理，避免每次先失败一遍
+const _mcpDirectBlocked = new Set<string>();
 
 /**
  * Detect if an MCP server uses SSE transport (by URL pattern).
@@ -4928,11 +4930,17 @@ async function mcpRequest(
     const proxyMethod = useSse ? "SSE_REQUEST" : "POST";
 
     let res: { status: number; text: string; headers: Record<string, string> };
-    if (directFetch) {
-        if (useSse) {
-            return { error: { code: -1, message: "直连模式暂不支持 SSE 传输的 MCP。请改用 Streamable HTTP 地址（通常以 /mcp 结尾），或关闭该服务器的直连模式。" }, headers: {} };
+    // 默认浏览器直连：发布笔记这类长任务走 /api/tool-proxy 会被 Vercel 的 120s 函数上限掐断。
+    // 直连失败（远程 MCP 没开 CORS、混合内容等）再退回代理，并记住该地址。
+    const canDirect = (directFetch ?? true) && !useSse && !_mcpDirectBlocked.has(serverUrl);
+    if (canDirect) {
+        try {
+            res = await directMcpFetch(serverUrl, { headers, body, signal });
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            _mcpDirectBlocked.add(serverUrl);
+            res = await proxyFetch(serverUrl, { method: proxyMethod, headers, body, signal });
         }
-        res = await directMcpFetch(serverUrl, { headers, body, signal });
     } else {
         res = await proxyFetch(serverUrl, {
             method: proxyMethod,
