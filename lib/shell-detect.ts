@@ -6,6 +6,16 @@
 // ReferenceError: isShellEnvironment is not defined）。
 
 export function isShellEnvironment(): boolean {
+    if (typeof window === "undefined") return false;
+    // 优先看壳在 document-start 注入的标记：新版壳已经不再往 UA 里塞
+    // 「FloatShell/」，因为那会被 Vercel 边缘风控当成机器人（705）。
+    const shellWindow = window as Window & {
+        __FLOAT_SHELL__?: boolean;
+        AndroidShell?: unknown;
+    };
+    if (shellWindow.__FLOAT_SHELL__) return true;
+    // 兼容 1.0.29 及更早的壳：它们仍然只靠 UA 标记。
+    if (shellWindow.AndroidShell) return true;
     return typeof navigator !== "undefined" && navigator.userAgent.includes("FloatShell/");
 }
 

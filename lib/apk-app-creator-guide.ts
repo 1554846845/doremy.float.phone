@@ -9,7 +9,9 @@ export const APK_APP_CREATOR_GUIDE_MD = `# APK 环境开发指南（区别于网
 
 ## 1. 先判断运行环境
 
-- APK 壳的 WebView UA 里带 \`FloatShell/\`，但**不要只靠 UA 做分支**。
+- 1.0.30 起壳不再往 UA 里塞 \`FloatShell/\`（会被 Vercel 风控判成机器人），改由壳在
+  document-start 注入 \`window.__FLOAT_SHELL__ = true\`；旧壳仍可能只有 UA 标记。
+- 不管是新壳还是旧壳，都**不要只靠 UA 做分支**。
 - 统一用能力探测：
   ~~~js
   const canNative = (name) => Boolean(

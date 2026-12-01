@@ -290,7 +290,13 @@ html, body { min-height: 100%; }
   // blob:/data: downloads are ignored by Android WebView's DownloadListener.
   // Keep the native bridge on the trusted top frame and proxy these links through
   // the existing host SDK instead of exposing AndroidShell to this sandbox.
-  var isFloatShell = /FloatShell\\//.test((navigator && navigator.userAgent) || '');
+  // 1.0.30 起壳不再往 UA 里加 FloatShell/（会被 Vercel 风控判成机器人），
+  // 改用 document-start 注入的 window.__FLOAT_SHELL__；沙箱 iframe 读不到
+  // 顶层 window，但能看见注入到所有 frame 的 AndroidShellSecure。
+  // 保留 UA 判断兼容 1.0.29 及更早的壳。
+  var isFloatShell = !!(window.AndroidShellSecure || window.AndroidShell)
+    || window.__FLOAT_SHELL__ === true
+    || /FloatShell\\//.test((navigator && navigator.userAgent) || '');
   function proxySandboxDownload(anchor){
     if (!isFloatShell || !anchor) return false;
     var href = String(anchor.href || anchor.getAttribute('href') || '');

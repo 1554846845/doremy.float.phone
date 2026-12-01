@@ -591,6 +591,10 @@ private fun secureBridgeBootstrapScript(): String {
         (function () {
           if (window !== window.top) return;
           const nonce = $nonceJson;
+          // 不靠 UA 标记也能让网页认出「我在壳里」。文档开始时注入，
+          // 比页面脚本更早，避免首屏判断走错分支。
+          window.__FLOAT_SHELL__ = true;
+          window.__FLOAT_SHELL_VERSION__ = "$VERSION";
           const attach = (publicName, privateName) => {
             if (Object.prototype.hasOwnProperty.call(window, publicName)) return;
             const nativeApi = window[privateName];
@@ -1196,7 +1200,15 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
             // WebView 默认会把这种混合内容拦掉，导致本地解析永远走不到。
             mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             allowFileAccess = false
-            userAgentString = "$userAgentString FloatShell/$VERSION"
+            // 不要把自定义标记塞进 User-Agent：Vercel 等边缘风控会把
+            // 「Chrome/... FloatShell/1.0.29」判成机器人，直接给 705 验证页，
+            // 而普通浏览器能正常通过。这里把 WebView 默认 UA 里的
+            // 「; wv)」和「Version/4.0」去掉，还原成标准 Chrome 标识；
+            // 壳内判定改由 secureBridgeBootstrapScript() 注入的
+            // window.__FLOAT_SHELL__ 完成（见 lib/shell-detect.ts）。
+            userAgentString = userAgentString
+                .replace("; wv)", ")")
+                .replace(Regex("\\s*Version/[\\d.]+"), "")
         }
         CookieManager.getInstance().setAcceptCookie(true)
         // The app embeds cross-site video players (notably Bilibili's official iframe).

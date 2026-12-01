@@ -1,6 +1,7 @@
 import { CUSTOM_APP_CREATOR_GUIDE_MD } from "./custom-app-creator-guide";
 import { GAME_CREATOR_GUIDE_MD } from "./game-creator-guide";
 import { CHAT_PLUGIN_FULL_DOC } from "./chat-plugin-docs";
+import { isShellEnvironment } from "./shell-detect";
 
 // ── 答疑 App 知识库 ──────────────────────────────────
 // P0：基础知识全量注入 system prompt；专题文档按用户问题关键词按需附加。
@@ -104,7 +105,7 @@ const QA_PERSONA_LINES = [
 
 /** 当前是否运行在 Android APK 壳的 WebView 里。 */
 function isApkShellRuntime(): boolean {
-  return typeof navigator !== "undefined" && /FloatShell\//.test(navigator.userAgent);
+  return isShellEnvironment();
 }
 
 function buildRuntimeEnvironmentSection(): string {
