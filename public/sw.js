@@ -1,5 +1,5 @@
-// v21：清缓存（账本卡片角色选择宽度、小金库存入表单重排）。
-const CACHE_VERSION = "ai-phone-pwa-v21";
+// v22：导航请求绕开 HTTP 缓存，避免部署换 hash 后旧 HTML 去找已删除的 chunk。
+const CACHE_VERSION = "ai-phone-pwa-v22";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -46,7 +46,10 @@ function isCacheableRequest(request) {
 async function networkFirst(request) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
-    const response = await fetch(request);
+    // 关键：走 no-store，绕开 WebView / 浏览器的 HTTP 缓存。
+    // 否则部署后旧 HTML 仍可能被 HTTP 缓存命中，引用已经删除的旧 chunk，
+    // 页面就会报 "Loading chunk ... failed"。
+    const response = await fetch(request, { cache: "no-store" });
     if (response.ok) cache.put(request, response.clone());
     return response;
   } catch (error) {
