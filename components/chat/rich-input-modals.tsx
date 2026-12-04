@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { CallSttWarningDialog, hideCallSttWarningPermanently, isCallSttWarningHidden } from "./call-stt-warning-dialog";
 import { isAndroidBrowser } from "./voice-input-platform";
-import { extractReadableFileText, isSupportedReadableFile, SUPPORTED_FILE_ACCEPT } from "@/lib/file-text";
+import { extractReadableFileText, isSupportedReadableFile } from "@/lib/file-text";
 import { resolveCloudSttConfig, startCallRecording, transcribeAudioBlob, isCallRecordingSupported, type ActiveCallRecording, type CloudSttConfig } from "@/lib/stt-cloud";
 import { isNativeSpeechAvailable, startNativeSpeech, stopNativeSpeech, cancelNativeSpeech } from "@/lib/native-speech";
 
@@ -108,7 +108,7 @@ export function FileInputModal({ onSend, onClose }: FileInputModalProps) {
         if (next.size > maxBytes) { setError("文件不能超过 25MB"); return; }
         if (forbidden.test(next.name)) { setError("暂不支持发送可执行文件"); return; }
         if (!isSupportedReadableFile(next.name, next.type)) {
-            setError("只支持 txt / md / csv / json / xml / yaml / html / docx / pdf；压缩包、音视频请用对应入口发送");
+            setError("只支持 txt / md / csv / json / xml / yaml / html / docx / pdf；压缩包、音视频请用对应入口发送。如果文件选择器里看不到 txt，请在右上角菜单里切到「所有文件」再选。");
             return;
         }
         setReading(true);
@@ -137,13 +137,16 @@ export function FileInputModal({ onSend, onClose }: FileInputModalProps) {
         <div className="modal-overlay" onClick={onClose}>
             <div onClick={e => e.stopPropagation()} className="modal-dialog" style={{ maxWidth: 420, width: "min(92vw, 420px)" }}>
                 <div className="ts-16 font-semibold text-center text-[var(--c-text)]">发送文档</div>
-                <div className="mt-1 text-center ts-12 text-[var(--c-icon)]">支持 txt / md / csv / json / xml / yaml / html / docx / pdf，最大 25MB；会抽取文字给角色读，也能在对话里预览。扫描版 PDF 没有文字层，暂时读不出内容</div>
+                <div className="mt-1 text-center ts-12 text-[var(--c-icon)]">支持 txt / md / csv / json / xml / yaml / html / docx / pdf，最大 25MB；会抽取文字给角色读，也能在对话里预览。扫描版 PDF 没有文字层，暂时读不出内容。选择器里看不到 txt 时，切到「所有文件」再选即可</div>
                 <button type="button" disabled={reading} onClick={() => inputRef.current?.click()} className="mt-4 flex min-h-[116px] w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--c-icon)]/45 bg-[var(--c-input)]/35 px-4 py-5 text-[var(--c-icon)] transition-colors hover:bg-[var(--c-input)]/60 disabled:opacity-50">
                     <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                     <span className="text-sm font-medium">{reading ? "正在读取文档…" : file ? file.name : "选择文档"}</span>
                     <span className="text-xs opacity-70">{file ? `${(file.size / 1024).toFixed(1)} KB · ${file.type || "文档"}${textTruncated ? " · 内容已截断" : ""}` : "只显示支持的格式"}</span>
                 </button>
-                <input ref={inputRef} type="file" accept={SUPPORTED_FILE_ACCEPT} className="hidden" onChange={e => { void pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                {/* 这里刻意把 accept 放开成通配：部分安卓文件选择器（尤其国产 ROM）
+                    遇到“多个扩展名 + MIME 类型”的列表会把 txt 直接过滤掉，看起来像
+                    “选不了 txt”。真正的格式校验放在 pick() 里，选错会给出提示。 */}
+                <input ref={inputRef} type="file" accept="*/*" className="hidden" onChange={e => { void pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
                 {error && <div role="alert" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-700">{error}</div>}
                 {fileText && <div className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[var(--c-input)] px-3 py-2 text-[11px] leading-relaxed text-[var(--c-icon)]">{fileText.slice(0, 1200)}{fileText.length > 1200 ? "\n…" : ""}</div>}
                 <div className="mt-4 flex gap-3 w-full">
