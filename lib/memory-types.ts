@@ -23,6 +23,11 @@ export type MemoryConfig = {
     maxLongTermEntries: number;
     /** 单次最多注入多少条长期记忆；0=不限制（仍受 token 预算约束）。 */
     maxInjectedMemories?: number;
+    /**
+     * 是否把「泰拉瑞亚」等游戏通道写进长期记忆的条目注入普通聊天。
+     * 默认关闭：游戏记忆仍会保存在记忆库，但不会自动污染私聊；需要时在设置里打开。
+     */
+    includeGameMemories?: boolean;
     summarizationEventInterval: number;     // trigger summarization every N events
     coreSummarizationInterval: number;      // trigger core-memory rebuild every N new long-term memories
     shortTermTokenBudget: number;           // token limit for short-term event log
@@ -153,6 +158,7 @@ export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
     autoBuildCoreEnabled: true,
     vectorRecallEnabled: true,
     maxInjectedMemories: 0,
+    includeGameMemories: false,
     maxLongTermEntries: 500,
     summarizationEventInterval: 80,
     coreSummarizationInterval: 5,

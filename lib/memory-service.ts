@@ -15,12 +15,23 @@ import { estimateTokens } from "./token-counter";
  *   3. Over budget + no embedding → time-sorted (newest first), fill until budget
  * Embedding API is resolved from auxiliary binding (global, not per-character).
  */
+/** 游戏通道（泰拉瑞亚）写下的记忆默认不进普通聊天，避免污染私聊。 */
+function isGameChannelMemory(entry: MemoryEntry): boolean {
+    const category = String(entry.metadata?.category ?? "").toLowerCase();
+    if (category === "terraria" || category === "game") return true;
+    const appId = String(entry.metadata?.appId ?? "").toLowerCase();
+    return appId.includes("terraria.channel") || entry.content.startsWith("泰拉瑞亚：");
+}
+
 export async function retrieveMemoriesForPrompt(
     characterId: string,
     currentContext: string,
     config: MemoryConfig
 ): Promise<MemoryEntry[]> {
-    const longTermEntries = await loadMemoryEntriesByType(characterId, "long_term");
+    const allLongTermEntries = await loadMemoryEntriesByType(characterId, "long_term");
+    const longTermEntries = config.includeGameMemories === true
+        ? allLongTermEntries
+        : allLongTermEntries.filter(entry => !isGameChannelMemory(entry));
     if (longTermEntries.length === 0 || !currentContext.trim()) return [];
 
     const budget = config.longTermTokenBudget;

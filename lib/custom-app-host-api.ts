@@ -2343,6 +2343,8 @@ export async function addCustomAppMemory(app: InstalledCustomApp, record: Record
       origin: "custom_app",
       appId: app.id,
       appName: app.name,
+      // 可选分类：让宿主/设置页能按来源（如 terraria）单独筛选或开关。
+      category: cleanText(record.category, 40) || undefined,
       reason: cleanText(record.reason, 300) || undefined,
     },
   });

@@ -209,6 +209,13 @@ export function ChatMemorySettings({ onNotice }: { onNotice?: (message: string) 
                         <span>向量检索（需要 Embedding API）</span>
                         <input type="checkbox" checked={memory.vectorRecallEnabled} onChange={(event) => updateMemory({ vectorRecallEnabled: event.target.checked })} />
                     </label>
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                        <span>让私聊记得泰拉瑞亚</span>
+                        <input type="checkbox" checked={memory.includeGameMemories === true} onChange={(event) => updateMemory({ includeGameMemories: event.target.checked })} />
+                    </label>
+                    <p className="menu-desc" style={{ marginTop: 4 }}>
+                        游戏通道写的记忆会单独放在「泰拉瑞亚」分类里；关闭时仍然保存，但不会进普通私聊。想让他提起游戏里的事再打开。
+                    </p>
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
                         <label className="menu-desc">总结间隔（事件）
