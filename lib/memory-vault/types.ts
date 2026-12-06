@@ -26,7 +26,7 @@ export type MemoryVaultEntry = {
     pinned: boolean;
     createdAt: string;
     updatedAt: string;
-    source?: "manual" | "auto" | "import";
+    source?: "manual" | "auto" | "import" | "terraria";
     metadata?: Record<string, unknown>;
 };
 
@@ -37,6 +37,8 @@ export type MemoryVaultDraft = {
     content: string;
     weight: number;
     pinned: boolean;
+    source?: MemoryVaultEntry["source"];
+    metadata?: Record<string, unknown>;
 };
 
 export const MEMORY_VAULT_CATEGORIES: Array<{

@@ -181,6 +181,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
     sources: [
       { type: "indexeddb", dbName: "ai_phone_memory_db_v1", label: "记忆数据库" },
       { type: "indexeddb", dbName: "ai_phone_memory_vault_v1", label: "记忆库（手动长期记忆）" },
+      { type: "indexeddb", dbName: "ai_phone_game_memory_v1", label: "泰拉瑞亚游戏记忆（独立库）" },
       {
         type: "kv",
         label: "记忆配置与计数",

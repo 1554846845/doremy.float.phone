@@ -64,7 +64,8 @@ export function normalizeVaultEntry(draft: MemoryVaultDraft): MemoryVaultEntry {
         pinned: draft.pinned === true,
         createdAt: now,
         updatedAt: now,
-        source: "manual",
+        source: draft.source ?? "manual",
+        ...(draft.metadata ? { metadata: { ...draft.metadata } } : {}),
     };
 }
 
@@ -115,7 +116,8 @@ export async function saveVaultEntry(draft: MemoryVaultDraft): Promise<MemoryVau
             );
             if (existing) {
                 entry.createdAt = existing.createdAt;
-                entry.source = existing.source ?? "manual";
+                entry.source = draft.source ?? existing.source ?? "manual";
+                if (!draft.metadata && existing.metadata) entry.metadata = existing.metadata;
             }
         }
         const all = await runRequest<MemoryVaultEntry[]>(

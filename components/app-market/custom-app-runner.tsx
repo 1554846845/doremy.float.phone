@@ -35,8 +35,13 @@ import {
 } from "@/lib/chat-storage";
 import { deleteMediaRef, isMediaStoreRef, loadMediaBlob, storeMediaBase64 } from "@/lib/media-cache-storage";
 import {
+  addCustomAppGameMemory,
   addCustomAppMemory,
   addCustomAppTimelineEvent,
+  importCustomAppGameMemory,
+  listCustomAppGameMemories,
+  listCustomAppVaultMemories,
+  unimportCustomAppGameMemory,
   activateCustomAppWorld,
   cancelCustomAppTask,
   cloneCustomAppVoice,
@@ -642,7 +647,12 @@ html, body { min-height: 100%; }
       readLongTerm: function(payload){ return request('memory.readLongTerm', payload || {}); },
       readShortTerm: function(payload){ return request('memory.readShortTerm', payload || {}); },
       search: function(payload){ return request('memory.search', payload || {}); },
+      readVault: function(payload){ return request('memory.readVault', payload || {}); },
       add: function(payload){ return request('memory.add', payload || {}); },
+      addGame: function(payload){ return request('gameMemory.add', payload || {}); },
+      listGame: function(payload){ return request('gameMemory.list', payload || {}); },
+      importGame: function(payload){ return request('gameMemory.import', payload || {}); },
+      unimportGame: function(payload){ return request('gameMemory.unimport', payload || {}); },
       addTimeline: function(payload){ return request('memory.addTimeline', payload || {}); },
       deleteTimeline: function(payload){ return request('memory.deleteTimeline', payload || {}); },
       removeTimeline: function(payload){ return request('memory.deleteTimeline', payload || {}); },
@@ -1969,10 +1979,28 @@ export function CustomAppRunner({
       requirePermission("memory.search");
       return searchCustomAppMemory(record);
     }
+    if (action === "memory.readVault") {
+      requirePermission("memory.readLongTerm");
+      return listCustomAppVaultMemories(record);
+    }
 
     if (action === "memory.add") {
       requirePermission("memory.write");
       return addCustomAppMemory(app, record);
+    }
+    if (action === "gameMemory.add") {
+      requirePermission("memory.write");
+      return addCustomAppGameMemory(app, record);
+    }
+    if (action === "gameMemory.list") {
+      requirePermission("memory.write");
+      return listCustomAppGameMemories(record);
+    }
+    if (action === "gameMemory.import" || action === "gameMemory.unimport") {
+      requirePermission("memory.write");
+      return action === "gameMemory.import"
+        ? importCustomAppGameMemory(record)
+        : unimportCustomAppGameMemory(record);
     }
     if (action === "memory.addTimeline") {
       requirePermission("memory.write");

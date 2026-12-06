@@ -32,6 +32,14 @@ import { setAlarm as shellSetAlarm, setBrightness as shellSetBrightness, setDnd 
   canDrawOverlay as shellCanDrawOverlay, requestOverlayPermission as shellRequestOverlayPermission } from "./device-action/bridge";
 import { loadCharacters } from "./character-storage";
 import {
+  importGameMemory,
+  listGameMemories,
+  saveGameMemory,
+  unimportGameMemory,
+} from "./game-memory/storage";
+import type { GameMemoryCategory } from "./game-memory/types";
+import { listVaultEntries } from "./memory-vault/storage";
+import {
   addChatContact,
   createOrGetSession,
   CHAT_REQUEST_REPLY_EVENT,
@@ -2351,6 +2359,60 @@ export async function addCustomAppMemory(app: InstalledCustomApp, record: Record
   return true;
 }
 
+const GAME_MEMORY_CATEGORIES: GameMemoryCategory[] = ["milestone", "promise", "preference", "relationship"];
+
+/** 游戏记忆：先写独立库，绝不存在这里直接进主记忆库。 */
+export async function addCustomAppGameMemory(app: InstalledCustomApp, record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const characterId = cleanText(record.characterId, 160);
+  const content = cleanText(record.content, 600);
+  if (!characterId || !content) throw new Error("gameMemory.add 需要 characterId 和 content。");
+  const rawCategory = cleanText(record.category, 40) as GameMemoryCategory;
+  const category = GAME_MEMORY_CATEGORIES.includes(rawCategory) ? rawCategory : "milestone";
+  const weight = Math.max(0, Math.min(100, Math.round(Number(record.weight ?? 60) || 60)));
+  const entry = await saveGameMemory({
+    characterId,
+    category,
+    content,
+    weight,
+    pinned: record.pinned === true,
+  });
+  return { entry };
+}
+
+export async function listCustomAppGameMemories(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const characterId = cleanText(record.characterId, 160) || undefined;
+  const [entries, vault] = await Promise.all([
+    listGameMemories(characterId),
+    listVaultEntries(characterId),
+  ]);
+  const importedIds = new Set(
+    vault
+      .map(entry => entry.metadata?.gameMemoryId)
+      .filter((id): id is string => typeof id === "string"),
+  );
+  return { entries: entries.map(entry => ({ ...entry, imported: importedIds.has(entry.id) })) };
+}
+
+export async function listCustomAppVaultMemories(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const characterId = cleanText(record.characterId, 160) || undefined;
+  const entries = await listVaultEntries(characterId);
+  return { entries };
+}
+
+export async function importCustomAppGameMemory(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const id = cleanText(record.id, 160);
+  if (!id) throw new Error("gameMemory.import 需要 id。");
+  const entry = await importGameMemory(id);
+  return { entry };
+}
+
+export async function unimportCustomAppGameMemory(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const id = cleanText(record.id, 160);
+  if (!id) throw new Error("gameMemory.unimport 需要 id。");
+  const removed = await unimportGameMemory(id, cleanText(record.characterId, 160) || undefined);
+  return { removed };
+}
+
 export function addCustomAppTimelineEvent(app: InstalledCustomApp, record: Record<string, unknown>): Record<string, unknown> {
   const characterId = cleanText(record.characterId, 160);
   const summary = cleanText(record.summary ?? record.content ?? record.text, 2000);
@@ -2919,6 +2981,16 @@ export async function executeCustomAppHostAction(
       return requestCustomAppReply(app, payload);
     case "memory.add":
       return addCustomAppMemory(app, payload);
+    case "gameMemory.add":
+      return addCustomAppGameMemory(app, payload);
+    case "gameMemory.list":
+      return listCustomAppGameMemories(payload);
+    case "memory.readVault":
+      return listCustomAppVaultMemories(payload);
+    case "gameMemory.import":
+      return importCustomAppGameMemory(payload);
+    case "gameMemory.unimport":
+      return unimportCustomAppGameMemory(payload);
     case "memory.timeline":
     case "memory.addTimeline":
       return addCustomAppTimelineEvent(app, payload);
