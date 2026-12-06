@@ -17,6 +17,9 @@ import { estimateTokens } from "./token-counter";
  */
 /** 游戏通道（泰拉瑞亚）写下的记忆默认不进普通聊天，避免污染私聊。 */
 function isGameChannelMemory(entry: MemoryEntry): boolean {
+    // 用户在「泰拉瑞亚记忆」里手动导入的副本要能被私聊使用，
+    // 只有游戏自动产生、还没被导入的条目才默认挡在外面。
+    if (entry.metadata?.gameMemoryId) return false;
     const category = String(entry.metadata?.category ?? "").toLowerCase();
     if (category === "terraria" || category === "game") return true;
     const appId = String(entry.metadata?.appId ?? "").toLowerCase();
