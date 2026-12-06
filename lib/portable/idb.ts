@@ -19,6 +19,7 @@ export function knownDatabaseNames(): string[] {
     // 后加的能力不一定已经写进模块清单，这里补上关键库。
     names.add("ai_phone_memory_db_v1");
     names.add("ai_phone_memory_vault_v1");
+    names.add("ai_phone_game_memory_v1");
     names.add("ai_phone_theme_db_v1");
     names.add("AiPhoneSettingsDB");
     return Array.from(names);
