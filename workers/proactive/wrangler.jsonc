@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "float-proactive",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "MESSAGES",
+      "id": "b5eff8f0808549c68f2dfb2d90428bbe"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "COORDINATOR",
+        "class_name": "Coordinator"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Coordinator"
+      ]
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://doremy-float-phone-six.vercel.app",
+    "SITE_URL": "https://doremy-float-phone-six.vercel.app",
+    "VAPID_SUBJECT": "https://doremy-float-phone-six.vercel.app",
+    "MCP_READ_TOOLS": ""
+  },
+  "account_id": "570960b24501231b333c02a157d76026"
+}

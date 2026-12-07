@@ -47,3 +47,7 @@ android-shell/**/build/
 *.jks
 *.p12
 *.pfx
+
+# Cloudflare local secrets and runtime
+.dev.vars
+.wrangler/

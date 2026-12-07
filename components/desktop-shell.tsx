@@ -2171,6 +2171,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       cleanupWeixinCloudRealtimeSync = stopWeixinCloudRealtimeSync;
       // 离线推送回端合并：拉取服务端兜底生成的消息并落进聊天记录
       void import("@/lib/push-outbox-client").then(m => m.installServerOutboxConsumer()).catch(() => undefined);
+      void import("@/lib/cloud-proactive-client").then(m => m.installCloudProactive()).catch(() => undefined);
       // 现实桥离线联动：规则/快照同步器（规则变更、切后台时刷新服务端快照）
       void import("@/lib/push-bridge-sync").then(m => m.installBridgeServerSync()).catch(() => undefined);
       // 定时唤醒/经期关怀兜底：切后台时刷新快照预约

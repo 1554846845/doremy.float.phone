@@ -1,3 +1,4 @@
+import { usesCloudProactive } from "./cloud-proactive-config";
 // 离线推送·兜底预约（客户端侧）：
 // 追问排期时把「组装好的完整请求快照」预约到服务端；本地正常触发就撤销，
 // App 被杀则由服务端 cron 到点接管生成并推送。组装用的就是前台同一条
@@ -331,6 +332,7 @@ export async function armFollowUpBailout(
     delaySec: number,
     fireAt: number,
 ): Promise<void> {
+    if (loadChatSessions().some(s => s.id === sessionId && usesCloudProactive(resolveSessionCharacterId(s)))) return;
     if (!bailoutEnabled()) return;
     try {
         if (!(await hasAccountPushSubscription())) return;
@@ -596,6 +598,7 @@ function buildQuietWindowMeta(): { startMin: number; endMin: number; tzOffsetMin
 /** 冷场重连兜底：按「用户最后一条消息 + 间隔」预约服务端触发；
  *  服务端触发一次后会自动排下一发（连发上限内），用户回复后客户端重挂新周期。 */
 export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<BailoutArmResult> {
+    if (usesCloudProactive(rule.characterId)) return { ok: false, reason: "Cloudflare 主动联系已接管" };
     if (!bailoutEnabled()) return { ok: false, reason: "当前环境不支持服务端离线预约" };
     try {
         if (!(await hasAccountPushSubscription())) return { ok: false, reason: "当前账号没有可用的离线推送订阅" };
@@ -696,6 +699,7 @@ export async function armIdleReconnectBailout(rule: IdleReconnectRule): Promise<
 /** 定时唤醒（稍后主动联系）兜底：创建/刷新时把到点生成预约到服务端。
  *  "已过X分钟"的语境按预定触发时刻精确烤入。 */
 export async function armTimedWakeBailout(schedule: TimedWakeSchedule): Promise<BailoutArmResult> {
+    if (usesCloudProactive(schedule.characterId)) return { ok: false, reason: "Cloudflare 主动联系已接管" };
     if (!bailoutEnabled()) return { ok: false, reason: "当前环境不支持服务端离线预约" };
     try {
         if (!(await hasAccountPushSubscription())) return { ok: false, reason: "当前账号没有可用的离线推送订阅" };
@@ -772,7 +776,7 @@ export async function armPeriodCareBailouts(): Promise<void> {
             const seen = new Set<string>();
             for (const session of sessions) {
                 const characterId = resolveSessionCharacterId(session);
-                if (!characterId || seen.has(characterId)) continue;
+                if (!characterId || seen.has(characterId) || usesCloudProactive(characterId)) continue;
                 seen.add(characterId);
                 if (hasMenstrualPeriodCareTriggered(characterId, event.cycleKey)) continue;
                 const characterName = loadCharacters().find(c => c.id === characterId)?.name ?? "小手机";
@@ -973,17 +977,22 @@ export async function stopCharacterScheduledActivity(
 ): Promise<{ ok: boolean; localCleared: number; error?: string }> {
     if (!bailoutEnabled()) return { ok: false, localCleared: 0, error: "当前环境不支持服务端离线预约" };
     if (!characterId) return { ok: false, localCleared: 0, error: "缺少角色标识。" };
+    async function strictCancel(triggerPrefix: string) {
+        const response = await pushJobsFetch({ method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ triggerPrefix }) });
+        if (!response.ok) throw new Error(`停止旧任务失败 HTTP ${response.status}`);
+    }
     let localCleared = 0;
     try {
         // ① 追问 / 回复兜底：按会话撤（它们的键里带的是 sessionId，不是角色 id）
         const sessions = loadChatSessions().filter(session => !session.isGroup && resolveSessionCharacterId(session) === characterId);
         for (const session of sessions) {
-            await cancelBailoutPrefix(`followup:${session.id}:`);
-            await deleteScheduledJob(`reply:${session.id}`);
+            await strictCancel(`followup:${session.id}:`);
+            const deletedReply = await deleteScheduledJob(`reply:${session.id}`);
+            if (!deletedReply.ok) throw new Error(deletedReply.error || "停止旧回复任务失败");
         }
         // ② 冷场重连：撤服务端链，并关掉本地规则（否则 10 分钟内必然重挂）
         for (const rule of loadIdleReconnectRules().filter(item => item.characterId === characterId)) {
-            await cancelBailoutPrefix(`idle:${rule.id}:`);
+            await strictCancel(`idle:${rule.id}:`);
             removeIdleReconnectRule(rule.id);
             localCleared += 1;
         }
@@ -993,7 +1002,7 @@ export async function stopCharacterScheduledActivity(
             localCleared += 1;
         }
         // ④ 经期关怀：键里带角色 id
-        await cancelBailoutPrefix(`periodcare:${characterId}:`);
+        await strictCancel(`periodcare:${characterId}:`);
         return { ok: true, localCleared };
     } catch (err) {
         return { ok: false, localCleared, error: err instanceof Error ? err.message : String(err) };

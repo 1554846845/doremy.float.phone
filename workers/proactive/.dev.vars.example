@@ -1,0 +1,12 @@
+CLIENT_TOKEN=generate-a-random-32-byte-token
+LLM_API_KEY=your-backend-model-key
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+# Optional fallback push: ntfy for Android, Bark for iPhone
+NTFY_URL=
+NTFY_TOKEN=
+BARK_URL=
+BARK_KEY=
+# Optional public HTTPS tunnel to your always-running MCP computer
+MCP_URL=
+MCP_TOKEN=

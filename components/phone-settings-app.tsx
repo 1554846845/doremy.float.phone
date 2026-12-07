@@ -13,6 +13,7 @@ import { PresetManager } from "./settings/preset-manager";
 import { WorldBookManager } from "./settings/worldbook-manager";
 import { RegexManager } from "./settings/regex-manager";
 import { DataManagement } from "./settings/data-management";
+import { CloudProactiveSettings } from "./settings/cloud-proactive-settings";
 import { PortableCenter } from "./settings/portable-center";
 import { ChatMemorySettings } from "./settings/chat-memory-settings";
 import { UserIdentitySettings } from "./settings/user-identity";
@@ -62,6 +63,7 @@ type SubPage =
     | "worldbook"
     | "regex"
     | "data"
+    | "cloudProactive"
     | "portable"
     | "chatMemory"
     | "binding"
@@ -83,6 +85,7 @@ type SubPage =
     | "about";
 
 const SETTINGS_MENU = [
+    { id: "cloudProactive", icon: MessageSquare, label: "后台主动联系", desc: "关掉网页也能聊天 / 小红书找话题", iconColor: BINDING_ACCENTS.api, glass: "" },
     { id: "api", icon: HardDrive, label: "API 设置", desc: "大模型接口", iconColor: BINDING_ACCENTS.api , glass: "api" },
     { id: "voice", icon: Mic, label: "语音 API", desc: "语音合成", iconColor: BINDING_ACCENTS.voice , glass: "voice" },
     { id: "imageGeneration", icon: Image, label: "图像生成 API", desc: "模型、参考图与提示词", iconColor: CONTENT_APP_ACCENTS.moments , glass: "image-generation" },
@@ -345,6 +348,8 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                 return <RegexManager isActive />;
             case "data":
                 return <DataManagement onNotice={onNotice} />;
+            case "cloudProactive":
+                return <CloudProactiveSettings />;
             case "portable":
                 return <PortableCenter onNotice={onNotice} />;
             case "chatMemory":
@@ -542,7 +547,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                             </div>
                             <div className="mt-[10px]">
                                 <CardGrid
-                                    items={SETTINGS_MENU.filter(item => ["weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
+                                    items={SETTINGS_MENU.filter(item => ["cloudProactive", "weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
                                 />
                             </div>
                             <div className="mt-[10px]">

@@ -1,3 +1,4 @@
+import { usesCloudProactive } from "./cloud-proactive-config";
 /**
  * Background follow-up service.
  * Runs independently of any React component — fires follow-ups
@@ -219,6 +220,7 @@ export function stopFollowUpService() {
 /** Schedule a follow-up for a session (called by ChatRoom after AI replies).
  *  Purely anxiety-driven: no anxiety field or below threshold → no follow-up. */
 export function scheduleFollowUp(sessionId: string, count: number, stateValues?: StateValue[]) {
+    if (loadChatSessions().some(s => s.id === sessionId && usesCloudProactive(resolveSessionCharacterId(s)))) return;
     if (isLifeCharacterSleeping(sessionId)) {
         clearFollowUpSchedule(sessionId);
         cancelFollowUpBailout(sessionId);
@@ -509,6 +511,7 @@ function pollMenstrualPeriodCare(now: number) {
 }
 
 async function fireFollowUp(sched: { sessionId: string; count: number; delaySec?: number }) {
+    if (loadChatSessions().some(s => s.id === sched.sessionId && usesCloudProactive(resolveSessionCharacterId(s)))) return;
     if (sched.count >= MAX_FOLLOW_UPS) {
         clearFollowUpSchedule(sched.sessionId);
         return;
@@ -720,6 +723,7 @@ async function awaitServerGenerated(
 }
 
 async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
+    if (usesCloudProactive(rule.characterId)) return;
     idleReconnectFiringSet.add(rule.id);
     let turn: TurnHandle | null = null;
     try {
@@ -809,6 +813,7 @@ async function fireIdleReconnect(rule: IdleReconnectRule, lastUserAt: number) {
 }
 
 async function fireTimedWake(sched: TimedWakeSchedule) {
+    if (usesCloudProactive(sched.characterId)) return;
     timedWakeFiringSet.add(sched.id);
     removeTimedWakeSchedule(sched.id);
     // 本地接手触发：撤销服务端兜底预约（生成中被杀由发送保险单接管）
@@ -921,6 +926,7 @@ async function fireMenstrualPeriodCare(input: {
     characterId: string;
     event: MenstrualPeriodCareEvent;
 }) {
+    if (usesCloudProactive(input.characterId)) return;
     const firingKey = `${input.characterId}:${input.event.cycleKey}`;
     periodCareFiringSet.add(firingKey);
 
