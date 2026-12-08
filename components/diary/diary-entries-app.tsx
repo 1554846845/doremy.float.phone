@@ -8,9 +8,12 @@ import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import { generateDiaryEntryForCharacter } from "@/lib/diary-entry-engine";
 import { useDiaryGenerating } from "@/lib/diary-generating-tracker";
+import { DiarySnow } from "./diary-snow";
+import { WinterMusicBox } from "./winter-music-box";
 import {
   DIARY_ENTRIES_UPDATED_EVENT,
   DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT,
+  runDiaryEntryTimerCheck,
 } from "@/lib/diary-entry-timer-service";
 import {
   createDiaryEntry,
@@ -308,12 +311,8 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
   useEffect(() => {
     setCharacters(loadCharacters());
     refreshEntries();
+    void runDiaryEntryTimerCheck({ catchUp: true });
   }, [refreshEntries]);
-
-  useEffect(() => {
-    saveDiaryEntryTimerSettings(settings);
-    window.dispatchEvent(new CustomEvent(DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT));
-  }, [settings]);
 
   useEffect(() => {
     const handleEntriesUpdated = () => {
@@ -679,6 +678,8 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
   const moveReadingPage = (offset: number) => { const next = readingEntries[readingIndex + offset]; if (next) setActiveEntry(next); };
   return (
     <section className={`diary-app diary-entry-app ${entryDrag ? "is-entry-dragging" : ""}`} style={diaryEntryStyle}>
+      <DiarySnow />
+      <WinterMusicBox />
       {generatingCharacterIds.length > 0 && (
         <div className="diary-generating-toast" role="status">
           <span className="diary-generating-toast-spinner" aria-hidden="true" />
@@ -818,7 +819,11 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
           characters={characters}
           settings={settings}
           generatingCharacterIds={generatingCharacterIds}
-          onChange={setSettings}
+          onChange={next => {
+            saveDiaryEntryTimerSettings(next);
+            setSettings(next);
+            window.dispatchEvent(new CustomEvent(DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT));
+          }}
           onClose={() => setTimerSettingsOpen(false)}
         />
       ) : null}
@@ -926,23 +931,28 @@ function hashText(value: string): number {
 }
 
 function DiaryBookCover({ book, busy, onOpen }: { book: DiaryBook; busy: boolean; onOpen: () => void }) {
+  const [opening, setOpening] = useState(false);
+  const openingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (openingTimer.current) clearTimeout(openingTimer.current); }, []);
   const hash = hashText(book.characterId);
   const latest = book.entries[0];
   return (
     <button
       type="button"
-      className="diary-book"
+      className={`diary-book ${opening ? "is-opening" : ""}`}
       data-cover={hash % DIARY_BOOK_COVER_COUNT}
-      onClick={onOpen}
+      onClick={() => {
+        if (opening) return;
+        setOpening(true);
+        openingTimer.current = setTimeout(onOpen, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650);
+      }}
     >
       <span className="diary-book-spine" aria-hidden="true" />
       <span className="diary-book-frame" aria-hidden="true" />
       <span className="diary-book-label">
-        <span className="diary-book-avatar">
-          {book.avatar ? <img src={book.avatar} alt="" /> : <Bot size={20} />}
-        </span>
+        <span className="diary-crystal-seal" aria-hidden="true">✧</span>
         <strong>{book.characterName}</strong>
-        <em>{busy ? <DiaryWritingStatus /> : "的日记本"}</em>
+        <em>{busy ? <DiaryWritingStatus /> : "写给你的信"}</em>
       </span>
       <span className="diary-book-meta">
         <span>{book.entries.length} 篇</span>
@@ -1090,8 +1100,8 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
       <section className="diary-entry-settings" onClick={event => event.stopPropagation()}>
         <header>
           <div>
-            <h2>定时写日记</h2>
-            <p>默认一天一次；未选择角色时，会按全部角色处理。</p>
+            <h2>每日来信</h2>
+            <p>开启后，打开应用或进入手记会补写当天缺少的来信；每个角色每天自动保存一次。未配置日记 API 的角色会跳过。</p>
           </div>
           <button type="button" className="diary-icon-btn" onClick={onClose} aria-label="关闭">
             <X size={18} />
@@ -1102,7 +1112,7 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
           <label className="diary-entry-toggle-row">
             <span>
               <Clock3 size={17} />
-              定时写日记
+              自动写每日来信
             </span>
             <input
               type="checkbox"
@@ -1111,7 +1121,7 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
             />
           </label>
           <label className="diary-entry-number-field">
-            <span>间隔小时</span>
+            <span>后台检查间隔（小时）</span>
             <input
               type="number"
               min={1}

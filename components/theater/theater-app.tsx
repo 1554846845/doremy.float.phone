@@ -36,6 +36,8 @@ import {
 import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
 import { storeMediaBase64 } from "@/lib/media-cache-storage";
 import styles from "./theater-app.module.css";
+import { WinterSnow } from "@/components/ui/winter-snow";
+import { FrostCrystal } from "@/components/ui/frost-crystal";
 
 type View = "list" | "compose" | "reader";
 
@@ -80,8 +82,8 @@ function sanitizeTheaterHtml(raw: string): string {
         .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
         .replace(/javascript:/gi, "");
 }
-const READER_COLORS = ["#211f1c", "#5b4636", "#6e6a64", "#2b3a55", "#7a2e2e", "#f5efe4"];
-const READER_PAPERS = ["#f7f3ec", "#ffffff", "#efe9df", "#e8eef0", "#1f1d1a"];
+const READER_COLORS = ["#242427", "#45454a", "#68686f", "#87878f", "#b6b6bf", "#f5f5f7"];
+const READER_PAPERS = ["#191b21", "#292c35", "#e9e9ed", "#f4f4f5", "#ffffff"];
 
 function formatTime(value: string): string {
     const date = new Date(value);
@@ -112,6 +114,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     const [customStyleText, setCustomStyleText] = useState("");
     const styleFileRef = useRef<HTMLInputElement>(null);
     const [format, setFormat] = useState<TheaterFormat>("text");
+    const [wordCount, setWordCount] = useState("auto");
     const [memoryLinked, setMemoryLinked] = useState(true);
 
     const [shareOpen, setShareOpen] = useState(false);
@@ -240,7 +243,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
         const record = createTheaterRecord({
             characterId: selectedCharacter.id,
             characterName: selectedCharacter.name,
-            premise: premise.trim(),
+            premise: wordCount === "auto" ? premise.trim() : `${premise.trim()}\n\n篇幅要求：本幕正文约 ${wordCount} 字，完整展开场景与人物细节。`,
             tone,
             person,
             style,
@@ -249,7 +252,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
             memoryLinked,
         });
         void startGenerate(record, 0);
-    }, [customStyleText, format, memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone]);
+    }, [customStyleText, format, memoryLinked, person, premise, selectedCharacter, startGenerate, style, tone, wordCount]);
 
     const handleContinue = useCallback(() => {
         if (!active || generating) return;
@@ -377,12 +380,13 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     if (view === "list") {
         return (
             <div className={styles.app}>
+                <WinterSnow />
                 <header className={styles.header}>
                     <button type="button" className={styles.iconButton} onClick={onClose} aria-label="返回">
                         ‹
                     </button>
                     <div className={styles.headerTitle}>
-                        <span className={styles.kicker}>PARALLEL</span>
+                        <span className={styles.kicker}>PRIVATE SCREENING ROOM</span>
                         <h1>小剧场</h1>
                     </div>
                     <button type="button" className={styles.iconButton} onClick={() => setView("compose")} aria-label="写一篇">
@@ -390,31 +394,33 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                     </button>
                 </header>
 
-                <p className={styles.subtitle}>正文漏掉的，都在这里。</p>
+                <div className={styles.collectionIntro}>
+                    <p className={styles.subtitle}>那些未曾发生的，正在放映。</p>
+                    <span className={styles.collectionCount}>VOL. {String(summaries.length).padStart(2, "0")}</span>
+                </div>
 
                 {summaries.length === 0 ? (
                     <div className={styles.empty}>
-                        <div className={styles.emptyMark}>拾遗</div>
+                        <div className={styles.emptyMark}>No. 001</div>
                         <p>还没有小剧场。<br />写一个平行世界的梗，让角色演给你看。</p>
                         <button type="button" className={styles.primary} onClick={() => setView("compose")}>写一篇</button>
                     </div>
                 ) : (
                     <div className={styles.list}>
-                        {summaries.map((item) => {
-                            const character = characters.find((char) => char.id === item.characterId);
+                        {summaries.map((item, index) => {
                             return (
-                                <article key={item.id} className={styles.card} onClick={() => handleOpen(item)}>
-                                    <div className={styles.avatar}>
-                                        {character?.avatar
-                                            ? <img src={character.avatar} alt="" />
-                                            : <span>{initialOf(item.characterName)}</span>}
+                                <article key={item.id} className={styles.card}>
+                                    <button type="button" className={styles.cardOpen} onClick={() => handleOpen(item)} aria-label={`阅读：${item.title}`} />
+                                    <div className={styles.avatar} data-frame={index % 3}>
+                                        <FrostCrystal />
+                                        <span className={styles.frameNumber}>NO. {String(index + 1).padStart(3, "0")}</span>
                                     </div>
                                     <div className={styles.cardBody}>
                                         <div className={styles.cardTop}>
                                             <h2>{item.title}</h2>
                                             <span className={styles.toneTag}>{THEATER_TONE_LABELS[item.tone] ?? "随它"}</span>
                                         </div>
-                                        <p className={styles.preview}>{item.lastPreview || "还没有正文"}</p>
+                                        <p className={styles.preview}>{item.lastPreview?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "还没有正文"}</p>
                                         <div className={styles.cardMeta}>
                                             <span>{item.characterName}</span>
                                             <span>{item.chapterCount} 幕</span>
@@ -448,6 +454,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                 <header className={styles.header}>
                     <button type="button" className={styles.iconButton} onClick={() => setView("list")} aria-label="返回">×</button>
                     <div className={`${styles.headerTitle} ${styles.centered}`}>
+                        <span className={styles.kicker}>A FILM BY YOU</span>
                         <h1>新的一幕</h1>
                     </div>
                     <span className={styles.headerSpacer} />
@@ -599,13 +606,14 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
 
                     <section className={styles.section}>
                         <div className={styles.sectionHead}><h3>排版</h3><span>Format</span></div>
-                        <div className={styles.chips}>
+                        <div className={styles.segments} role="group" aria-label="排版规格">
                             {FORMATS.map((item) => (
                                 <button
                                     key={item.value}
                                     type="button"
                                     className={`${styles.chip} ${format === item.value ? styles.chipActive : ""}`}
                                     onClick={() => setFormat(item.value)}
+                                    aria-pressed={format === item.value}
                                 >
                                     {item.label}
                                 </button>
@@ -616,6 +624,17 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                                 HTML 卡片会模拟手机界面排版（聊天气泡、短信、便签等），在阅读页直接渲染；不支持脚本与外部资源。
                             </p>
                         ) : null}
+                    </section>
+
+                    <section className={styles.section}>
+                        <div className={styles.sectionHead}><h3>篇幅</h3><span>Length</span></div>
+                        <div className={styles.segments} role="group" aria-label="字数选择">
+                            {[{ value: "auto", label: "自由" }, { value: "600～1000", label: "短片" }, { value: "1500～2500", label: "长片" }].map(item => (
+                                <button key={item.value} type="button" className={`${styles.chip} ${wordCount === item.value ? styles.chipActive : ""}`} aria-pressed={wordCount === item.value} onClick={() => setWordCount(item.value)}>
+                                    {item.label}<small>{item.value === "auto" ? "随故事展开" : `${item.value} 字`}</small>
+                                </button>
+                            ))}
+                        </div>
                     </section>
 
                     <section className={styles.section}>
@@ -639,7 +658,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
                         disabled={!selectedCharacter || !premise.trim()}
                         onClick={handleStart}
                     >
-                        开拍
+                        开始放映 <span aria-hidden="true">↗</span>
                     </button>
                 </div>
             </div>
@@ -647,7 +666,7 @@ export function TheaterApp({ onClose }: { onClose: () => void }) {
     }
 
     // ── 阅读 / 流式页 ───────────────────────────────────
-    const darkPaper = prefs.paper === "#1f1d1a";
+    const darkPaper = ["#1f1d1a", "#191b21", "#292c35"].includes(prefs.paper);
     const readerStyle = {
         "--th-reader-size": `${prefs.fontSize}px`,
         "--th-reader-family": prefs.family === "sans"

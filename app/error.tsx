@@ -86,7 +86,7 @@ export default function AppErrorBoundary({ error, reset }: Props) {
   return (
     <main style={{ minHeight: "100dvh", background: "#faf7f1", color: "#493c34", padding: "max(24px, env(safe-area-inset-top)) 20px 28px", fontFamily: "system-ui, sans-serif" }}>
       <section style={{ maxWidth: 640, margin: "8vh auto 0", border: "1px solid #e5d8c9", background: "#fffdf9", padding: 24 }}>
-        <p style={{ margin: "0 0 8px", fontSize: 12, letterSpacing: "0.16em", color: "#9b7468" }}>FLOAT · RUNTIME DIAGNOSTICS</p>
+        <p style={{ margin: "0 0 8px", fontSize: 12, letterSpacing: "0.16em", color: "#9b7468" }}>WINTER · RUNTIME DIAGNOSTICS</p>
         <h1 style={{ margin: "0 0 12px", fontSize: 22, fontWeight: 600 }}>页面启动遇到异常</h1>
         <p style={{ margin: "0 0 18px", lineHeight: 1.7, color: "#75675d" }}>这不是普通的网络加载提示。应用捕获到了客户端运行错误，已记录详细信息。可以先重试；如果仍然出现，请复制诊断信息用于定位根因。</p>
         {repairing && <p style={{ margin: "0 0 18px", lineHeight: 1.7, color: "#76534d" }}>检测到旧版本缓存，正在自动清理并重新加载……不需要手动操作，也不会删除聊天记录。</p>}

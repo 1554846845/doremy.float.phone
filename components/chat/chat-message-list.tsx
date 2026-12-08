@@ -187,7 +187,7 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
     };
 
     return (
-        <div className="relative flex-1 h-full">
+        <div className="chat-message-page relative flex-1 h-full">
             <PageShell
                 leftAction={
                     <div className="flex items-center min-w-max">
@@ -205,7 +205,7 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                             <div className="flex flex-col whitespace-nowrap">
                                 <span className="ts-16 font-bold text-[var(--c-text-title)] leading-tight">{identity?.name || "用户"}</span>
                                 <div className="flex items-center gap-1 mt-1">
-                                    <span className="w-[8px] h-[8px] rounded-full bg-[#2dd36f]"></span>
+                                    <span className="chat-profile-online w-[8px] h-[8px] rounded-full bg-[var(--c-icon-active)]"></span>
                                     <span className="ts-10 text-[var(--c-icon)] font-medium">在线</span>
                                 </div>
                             </div>
@@ -260,14 +260,17 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                 }
             >
                 <div className="px-5 pt-5 pb-3">
-                    <div className="flex items-center justify-between mb-4 mt-2">
-                         <span className="ts-28 font-bold text-[var(--c-text-title)]">Chats</span>
+                    <div className="chat-list-heading">
+                         <h1>Chats</h1>
+                         <span>WINTER CORRESPONDENCE</span>
                      </div>
+                    <div className="chat-winter-note"><p>雪落无声，<br />话有回音。</p><span>LET IT SNOW<br /><i>stay a little longer.</i></span></div>
                     <div className="chat-search-bar">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--c-icon)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                         <input
                             className="chat-search-input ts-15 w-full bg-transparent outline-none text-[var(--c-text-title)] placeholder:text-[var(--c-icon)]"
                             placeholder="Search chats..."
+                            aria-label="搜索聊天"
                             value={listFilter}
                             onChange={(e) => setListFilter(e.target.value)}
                         />
@@ -280,13 +283,14 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                             key={tab}
                             type="button"
                             className={`chat-list-tab${listTab === tab ? " active" : ""}`}
+                            aria-pressed={listTab === tab}
                             onClick={() => setListTab(tab)}
                         >
                             {{ all: "All", private: "Private", group: "Groups" }[tab]}
                         </button>
                     ))}
                 </div>
-                <div className="px-5 pt-2 flex flex-col">
+                <div className="chat-conversation-list px-5 pt-2 flex flex-col">
                     {(() => {
                             const contactIds = new Set(loadChatContacts().map(c => c.characterId));
                             const allChars = loadCharacters();
@@ -826,7 +830,7 @@ function SessionItem({ session, onSelect, isPinned }: { session: ChatSession, on
                     </span>
                     {session.unreadCount > 0 && (
                         <span
-                            className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#ff3b30] text-white text-[10px] leading-[18px] text-center font-semibold shrink-0"
+                            className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--c-icon-active)] text-[var(--c-page-body-bg)] text-[10px] leading-[18px] text-center font-semibold shrink-0"
                             aria-label={`${session.unreadCount} 条未读消息`}
                         >
                             {session.unreadCount > 99 ? "99+" : session.unreadCount}

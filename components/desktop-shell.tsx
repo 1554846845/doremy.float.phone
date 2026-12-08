@@ -33,6 +33,7 @@ import { DiaryApp } from "@/components/diary/diary-app";
 import { XiaohongshuApp } from "@/components/xiaohongshu/xiaohongshu-app";
 import { StoryApp } from "@/components/story/story-app";
 import { TheaterApp } from "@/components/theater/theater-app";
+import { WinterSnow } from "@/components/ui/winter-snow";
 import { LifeEngineApp } from "@/components/life/life-engine-app";
 import { ArchiveRoomApp } from "@/components/archive-room-app";
 import { MemoArchiveApp } from "@/components/memo-archive-app";
@@ -1773,7 +1774,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   }, []);
   const wallpaperStyle = useMemo<CSSProperties>(() => {
     if (!wallpaperDataUrl) {
-      return { backgroundColor: "#ffffff" };
+      return {
+        backgroundColor: "#0a0b0e",
+        backgroundImage: 'radial-gradient(ellipse at 72% 72%, rgba(160,170,195,.12), transparent 55%), linear-gradient(160deg, #08090d, #171b24)',
+      };
     }
     const whiteMaskAlpha = Number((1 - draftTheme.wallpaperOpacity).toFixed(3));
     return {
@@ -4972,7 +4976,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                 "--desktop-shadow-strength": draftTheme.cssOverrides["--desktop-global-shadow"] ?? (draftTheme.enableGlobalShadows ? "0.5" : "0")
               } as React.CSSProperties}
             >
-              <div className="phone-wallpaper" style={wallpaperStyle} />
+              <div className="phone-wallpaper" style={wallpaperStyle}><WinterSnow /></div>
 
               <header className="phone-status-bar">
                 <StatusClock />

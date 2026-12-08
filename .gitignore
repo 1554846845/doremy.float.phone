@@ -1,5 +1,7 @@
 .next
 .next/
+.next-ui-preview/
+.next-noir-review/
 node_modules
 node_modules/
 out

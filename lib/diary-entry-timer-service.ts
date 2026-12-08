@@ -9,6 +9,9 @@ import {
   saveDiaryEntryTimerSettings,
 } from "./diary-entry-storage";
 import type { DiaryEntryTimerSettings } from "./diary-entry-types";
+import { isDiaryGenerating } from "./diary-generating-tracker";
+import { hasDiaryForDay, diaryAttemptIsDue } from "./diary-daily-policy";
+import { loadApiConfigs, loadBindingConfig, resolveBinding } from "./settings-storage";
 
 const CHECK_INTERVAL_MS = 60_000;
 
@@ -17,11 +20,6 @@ export const DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT = "diary-entry-timer-setti
 
 let stopInterval: (() => void) | null = null;
 let running = false;
-
-function dispatchGlobalNotice(message: string): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("global-notice", { detail: message }));
-}
 
 function dispatchEntriesUpdated(createdCount: number, failedCount: number): void {
   if (typeof window === "undefined") return;
@@ -40,18 +38,22 @@ function resolveTimerTargets(settings: DiaryEntryTimerSettings, characters: Char
     .filter(Boolean) as Character[];
 }
 
-function getDueTargets(settings: DiaryEntryTimerSettings): Character[] {
+function getDueTargets(settings: DiaryEntryTimerSettings, catchUp: boolean): Character[] {
   if (!settings.enabled) return [];
   const characters = loadCharacters();
   const targets = resolveTimerTargets(settings, characters);
   if (targets.length === 0) return [];
 
   const now = Date.now();
-  const intervalMs = Math.max(1, settings.intervalHours) * 60 * 60 * 1000;
+  const entries = loadDiaryEntries();
+  const bindings = loadBindingConfig();
+  const configs = loadApiConfigs();
   return targets.filter(character => {
+    if (isDiaryGenerating(character.id) || hasDiaryForDay(entries, character.id, now)) return false;
+    const slot = resolveBinding(bindings, character.id, "diary");
+    if (!configs.some(config => config.id === slot.apiConfigId)) return false;
     const last = settings.lastRunAtByCharacter[character.id];
-    const lastTime = last ? new Date(last).getTime() : 0;
-    return !lastTime || now - lastTime >= intervalMs;
+    return diaryAttemptIsDue(last, settings.intervalHours, catchUp, now);
   });
 }
 
@@ -67,24 +69,26 @@ function stampAttemptedCharacters(characterIds: string[], stamp: string): void {
   });
 }
 
-export async function runDiaryEntryTimerCheck(): Promise<void> {
+export async function runDiaryEntryTimerCheck(options: { catchUp?: boolean } = {}): Promise<void> {
   if (typeof window === "undefined" || running) return;
 
   const settings = loadDiaryEntryTimerSettings();
-  const dueTargets = getDueTargets(settings);
+  const dueTargets = getDueTargets(settings, Boolean(options.catchUp));
   if (dueTargets.length === 0) return;
 
   running = true;
-  const attemptedIds = dueTargets.map(character => character.id);
-  const stamp = new Date().toISOString();
   let createdCount = 0;
-  const createdNames: string[] = [];
   const failedNames: string[] = [];
 
   try {
     for (const character of dueTargets) {
+      if (!loadDiaryEntryTimerSettings().enabled) break;
+      // Recheck after each awaited generation; a manual write may have finished.
+      if (isDiaryGenerating(character.id) || hasDiaryForDay(loadDiaryEntries(), character.id)) continue;
+      stampAttemptedCharacters([character.id], new Date().toISOString());
       try {
         const draft = await generateDiaryEntryForCharacter(character.id, loadDiaryEntries(), "timer");
+        if (hasDiaryForDay(loadDiaryEntries(), character.id)) continue;
         createDiaryEntry({
           characterId: character.id,
           characterName: character.name,
@@ -97,24 +101,14 @@ export async function runDiaryEntryTimerCheck(): Promise<void> {
           trigger: "timer",
         });
         createdCount += 1;
-        createdNames.push(character.name);
       } catch (error) {
         failedNames.push(character.name);
         console.warn("[DiaryEntryTimer] failed to generate diary entry:", character.name, error);
       }
     }
 
-    stampAttemptedCharacters(attemptedIds, stamp);
-
     if (createdCount > 0 || failedNames.length > 0) {
       dispatchEntriesUpdated(createdCount, failedNames.length);
-    }
-    if (createdCount === 1 && failedNames.length === 0) {
-      dispatchGlobalNotice(`${createdNames[0] ?? "角色"} 写了一篇日记。`);
-    } else if (createdCount > 0) {
-      dispatchGlobalNotice(`已生成 ${createdCount} 篇定时日记${failedNames.length ? `，${failedNames.length} 个失败` : ""}。`);
-    } else if (failedNames.length > 0) {
-      dispatchGlobalNotice(`定时日记生成失败：${failedNames.join("、")}`);
     }
   } finally {
     running = false;
@@ -123,11 +117,11 @@ export async function runDiaryEntryTimerCheck(): Promise<void> {
 
 function handleVisibilityChange(): void {
   if (typeof document === "undefined" || document.visibilityState !== "visible") return;
-  void runDiaryEntryTimerCheck();
+  void runDiaryEntryTimerCheck({ catchUp: true });
 }
 
 function handleSettingsUpdated(): void {
-  void runDiaryEntryTimerCheck();
+  void runDiaryEntryTimerCheck({ catchUp: true });
 }
 
 export function startDiaryEntryTimerService(): void {
@@ -137,7 +131,7 @@ export function startDiaryEntryTimerService(): void {
   }, CHECK_INTERVAL_MS);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener(DIARY_ENTRY_TIMER_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
-  void runDiaryEntryTimerCheck();
+  void runDiaryEntryTimerCheck({ catchUp: true });
 }
 
 export function stopDiaryEntryTimerService(): void {
