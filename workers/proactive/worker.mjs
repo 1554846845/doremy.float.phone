@@ -116,6 +116,17 @@ export class Coordinator {
         });
         return json({ ok: true });
       }
+      if (path === '/v1/push-info' && req.method === 'GET') {
+        const u = this.env.NTFY_URL ? new URL(this.env.NTFY_URL) : null;
+        return json({ ntfyLink: u ? `ntfy://${u.host}${u.pathname}?display=${encodeURIComponent('小手机消息')}` : '', server: u?.origin || '', topic: u?.pathname.slice(1) || '', mcpConfigured: !!this.env.MCP_URL });
+      }
+      if (path === '/v1/push-test' && req.method === 'POST') {
+        const last = await this.state.storage.get('testPushAt') || 0;
+        if (now - last < 30000) return json({ error: '请稍等半分钟后重试' },429);
+        await this.state.storage.put('testPushAt',now);
+        const sent = await this.notify({ id: crypto.randomUUID(), name: '小手机测试提醒', text: '这是测试提醒，通知连接已就绪。', sessionId: '' });
+        return json({ ok: sent },sent ? 200 : 502);
+      }
       if (path === '/v1/status' && req.method === 'GET') return json({ ok: true, publicKey: this.env.VAPID_PUBLIC_KEY || '', fallback: !!(this.env.NTFY_URL || this.env.BARK_KEY), mcpConfigured: !!this.env.MCP_URL, lastRun: await this.state.storage.get('lastRun') || null, contexts: (await this.state.storage.get('contexts') || []).map(c => ({ name: c.name, updatedAt: c.updatedAt })), diagnostics: await this.state.storage.get('diagnostics') || [] });
       return json({ error: 'Not found' }, 404);
     } catch (error) { return json({ error: error.message === 'Request too large' ? error.message : 'Invalid request or unavailable storage' }, 400); }
@@ -213,7 +224,7 @@ export class Coordinator {
     if (success) return true;
     try {
       if (env.NTFY_URL) {
-        const r = await fetch(env.NTFY_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'text/plain; charset=utf-8', ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}) }, body: `小手机有新消息，打开查看。\n${url}` });
+        const r = await fetch(env.NTFY_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Click': `floatshell://open?url=${encodeURIComponent(url)}`, ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}) }, body: `小手机有新消息，打开查看。` });
         if (r.ok) return true;
       }
       if (env.BARK_KEY) {

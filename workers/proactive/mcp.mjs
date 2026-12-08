@@ -6,7 +6,7 @@ export async function callReadTool(env, name, args) {
   if (url.protocol !== "https:" || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(url.hostname)) throw new Error("MCP requires a public HTTPS endpoint");
   let session = "";
   async function rpc(method, params, id) {
-    const r = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15000), headers: {
+    const r = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(45000), headers: {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2024-11-05",
       ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}),

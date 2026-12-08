@@ -1,5 +1,5 @@
 "use client";
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { loadCharacters } from '@/lib/character-storage';
 import { loadCloudProactive, saveCloudProactive } from '@/lib/cloud-proactive-config';
 import { cloudProactiveFetch, subscribeCloudProactive, syncCloudProactive } from '@/lib/cloud-proactive-client';
@@ -11,6 +11,8 @@ export function CloudProactiveSettings() {
   const [busy,setBusy] = useState(false);
   const [status,setStatus] = useState('');
   const [pairingCode,setPairingCode] = useState('');
+  const [pushInfo,setPushInfo] = useState<{ntfyLink:string;topic:string;server:string;mcpConfigured:boolean}|null>(null);
+  useEffect(()=>{let cancelled=false;if(config.token)void cloudProactiveFetch('push-info',{},config).then(r=>r.json()).then(v=>{if(!cancelled)setPushInfo(v);}).catch(()=>{});return()=>{cancelled=true;};},[config.token,config.url]);
   const characters = loadCharacters();
   const connect = async () => {
     setBusy(true); setNote('正在连接…');
@@ -43,6 +45,13 @@ export function CloudProactiveSettings() {
       <label>后台地址<input style={inputStyle} value={config.url} disabled={config.enabled} onChange={e=>setConfig({...config,url:e.target.value})}/></label>
       <label>连接凭证<input style={inputStyle} type="password" autoComplete="off" value={config.token} disabled={config.enabled} onChange={e=>setConfig({...config,token:e.target.value})}/></label>
     </details>
+    {pushInfo?.ntfyLink && <div style={{display:'grid',gap:10}}>
+      <p>APK 通知：先安装 ntfy，再点下面的按钮订阅“小手机消息”。通知只显示有新消息，聊天正文请回小手机查看。</p>
+      <a href="https://github.com/binwiederhier/ntfy-android/releases/latest" target="_blank" rel="noreferrer">下载官方 ntfy 安卓版</a>
+      <a href={pushInfo.ntfyLink}>打开 ntfy 并订阅小手机提醒</a>
+      <details><summary>没有自动打开？手动订阅</summary><p>在 ntfy 中点“＋”，服务器用 {pushInfo.server}，主题粘贴下面复制的内容。</p><button onClick={()=>void navigator.clipboard.writeText(pushInfo.topic).then(()=>setNote('订阅主题已复制，请粘贴到 ntfy'))}>复制订阅主题</button></details>
+      <button onClick={()=>void cloudProactiveFetch('push-test',{method:'POST'},config).then(()=>setNote('测试提醒已投递，请查看手机通知')).catch(e=>setNote(e.message))}>发送测试提醒</button>
+    </div>}
     <p>后台沿用各角色已绑定的聊天模型。启用时会将这套模型的连接配置及密钥通过 HTTPS 保存到你自己的 Cloudflare 后台，仅用于生成主动消息。</p>
     <p>选择角色（先和角色聊过天，最多五个）：</p>
     {characters.map(c=><label key={c.id}><input type="checkbox" disabled={config.enabled} checked={config.characters.includes(c.id)} onChange={e=>setConfig({...config,characters:e.target.checked?[...config.characters,c.id]:config.characters.filter(id=>id!==c.id)})}/> {c.name}</label>)}

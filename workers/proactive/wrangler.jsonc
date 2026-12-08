@@ -34,7 +34,7 @@
     "ALLOWED_ORIGINS": "https://doremy-float-phone-six.vercel.app",
     "SITE_URL": "https://doremy-float-phone-six.vercel.app",
     "VAPID_SUBJECT": "https://doremy-float-phone-six.vercel.app",
-    "MCP_READ_TOOLS": ""
+    "MCP_READ_TOOLS": "check_login_status,list_feeds,search_feeds,get_feed_detail"
   },
   "account_id": "570960b24501231b333c02a157d76026"
 }
