@@ -133,7 +133,7 @@ export class Coordinator {
         const sent = await this.notify({ id: crypto.randomUUID(), name: '小手机测试提醒', text: '这是测试提醒，通知连接已就绪。', sessionId: '' });
         return json({ ok: sent },sent ? 200 : 502);
       }
-      if (path === '/v1/status' && req.method === 'GET') return json({ ok: true, publicKey: this.env.VAPID_PUBLIC_KEY || '', fallback: !!(this.env.NTFY_URL || this.env.BARK_KEY), mcpConfigured: !!this.env.MCP_URL, lastRun: await this.state.storage.get('lastRun') || null, contexts: (await this.state.storage.get('contexts') || []).map(c => ({ name: c.name, updatedAt: c.updatedAt })), diagnostics: await this.state.storage.get('diagnostics') || [] });
+      if (path === '/v1/status' && req.method === 'GET') return json({ ok: true, publicKey: this.env.VAPID_PUBLIC_KEY || '', fallback: !!(this.env.NTFY_URL || this.env.BARK_KEY), mcpConfigured: !!this.env.MCP_URL, notificationConnections: { webSockets: this.state.getWebSockets().length, httpStreams: this.notifications.streams.size }, lastRun: await this.state.storage.get('lastRun') || null, contexts: (await this.state.storage.get('contexts') || []).map(c => ({ name: c.name, updatedAt: c.updatedAt })), diagnostics: await this.state.storage.get('diagnostics') || [] });
       return json({ error: 'Not found' }, 404);
     } catch (error) { return json({ error: error.message === 'Request too large' ? error.message : 'Invalid request or unavailable storage' }, 400); }
   }
