@@ -138,7 +138,7 @@ export class Coordinator {
       body: { model: this.env.LLM_MODEL, messages, max_tokens: 1400, stream: false },
     };
     validateRequest(request);
-    const r = await fetch(request.url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000), headers: request.headers, body: JSON.stringify(request.body) });
+    const r = await fetch(request.url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(45000), headers: request.headers, body: JSON.stringify(request.body) });
     if (!r.ok) throw new Error(`Model HTTP ${r.status}`);
     const text = responseText(request.providerKind, await r.json());
     const decision = JSON.parse(text.trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, ''));
@@ -224,14 +224,15 @@ export class Coordinator {
     if (success) return true;
     try {
       if (env.NTFY_URL) {
-        const r = await fetch(env.NTFY_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Click': `floatshell://open?url=${encodeURIComponent(url)}`, ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}) }, body: `小手机有新消息，打开查看。` });
+        const r = await fetch(env.NTFY_URL, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'text/plain; charset=utf-8', 'User-Agent': 'float-proactive/1.0', 'Click': `floatshell://open?url=${encodeURIComponent(url)}`, ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}) }, body: `小手机有新消息，打开查看。` });
         if (r.ok) return true;
+        await this.log({ at: Date.now(), action: 'push_error', channel: 'ntfy', status: r.status });
       }
       if (env.BARK_KEY) {
-        const r = await fetch(`${(env.BARK_URL || 'https://api.day.app').replace(/\/$/,'')}/push`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_key: env.BARK_KEY, title: m.name, body: m.text, url, group: 'float' }) });
+        const r = await fetch(`${(env.BARK_URL || 'https://api.day.app').replace(/\/$/,'')}/push`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_key: env.BARK_KEY, title: m.name, body: m.text, url, group: 'float' }) });
         return r.ok && (await r.json()).code === 200;
       }
-    } catch {}
+    } catch (error) { await this.log({ at: Date.now(), action: 'push_error', reason: error.name || 'network_error', detail: String(error.message || '').replace(/https?:\/\/[^\s]+/g,'[url]').slice(0,160) }); }
     return false;
   }
 }

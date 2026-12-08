@@ -76,7 +76,7 @@ export async function sendWebPushRaw(sub, payload, vapid, ttl) {
     const body = await encryptWebPushPayload(sub.p256dh, sub.auth, payload);
     const authorization = await buildVapidAuth(sub.endpoint, vapid.subject, vapid.publicKey, vapid.privateKey);
     const response = await fetch(sub.endpoint, {
-        redirect: "error", signal: AbortSignal.timeout(10000),
+        redirect: "manual", signal: AbortSignal.timeout(10000),
         method: "POST",
         headers: {
             Authorization: authorization,

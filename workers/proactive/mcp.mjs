@@ -6,7 +6,7 @@ export async function callReadTool(env, name, args) {
   if (url.protocol !== "https:" || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(url.hostname)) throw new Error("MCP requires a public HTTPS endpoint");
   let session = "";
   async function rpc(method, params, id) {
-    const r = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(45000), headers: {
+    const r = await fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(45000), headers: {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2024-11-05",
       ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}),
@@ -43,6 +43,6 @@ export async function callReadTool(env, name, args) {
     if (result.error || result.result?.isError) throw new Error("MCP tool failed");
     return JSON.stringify(result.result).slice(0, 12000);
   } finally {
-    if (session) await fetch(url, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(3000), headers: { "Mcp-Session-Id": session, ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}) } }).catch(() => {});
+    if (session) await fetch(url, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(3000), headers: { "Mcp-Session-Id": session, ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}) } }).catch(() => {});
   }
 }
