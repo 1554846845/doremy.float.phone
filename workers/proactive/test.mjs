@@ -5,6 +5,7 @@ import worker, { Coordinator, validSubscription } from './worker.mjs';
 import { quiet, beijing, eligible } from './policy.mjs';
 import { sendWebPushRaw } from './web-push.mjs';
 import { decisionRequest, responseText, validateRequest } from './model.mjs';
+import { NtfyChannel } from './ntfy-channel.mjs';
 const now = Date.parse('2026-12-07T01:05:00Z');
 const context = { characterId:'c1', sessionId:'s1', name:'测试角色', enabled:true, messages:[{role:'system',content:'角色设定'}], lastUserAt:now-4*3600000, activeAt:now-3600000, updatedAt:now-3600000 };
 test('沿用角色模型：三种 provider 的请求及响应格式',()=>{
@@ -31,10 +32,20 @@ class Storage {
 function setup() {
   const storage = new Storage(); const kv = new Map();
   const env = { CLIENT_TOKEN:'a'.repeat(48), ALLOWED_ORIGINS:'https://phone.example', LLM_BASE_URL:'https://model.example/v1', LLM_API_KEY:'secret', LLM_MODEL:'chat', SITE_URL:'https://phone.example', MESSAGES: { get:async k=>kv.has(k)?JSON.parse(kv.get(k)):null, put:async(k,v)=>kv.set(k,v) } };
-  const actor = new Coordinator({storage},env);
+  const actor = new Coordinator({storage,getWebSockets:()=>[],waitUntil:p=>p},env);
   env.COORDINATOR = { idFromName:x=>x, get:()=>({fetch:req=>actor.fetch(req instanceof Request?req:new Request(req))}) };
   return {storage,env,actor,kv};
 }
+test('私有通知通道仅缓存通用提醒，重复投递同一 ID 不重复，公开写入被拒绝',async()=>{
+  const state={storage:new Storage(),getWebSockets:()=>[],waitUntil:()=>{}};
+  const channel=new NtfyChannel(state,{NTFY_URL:'https://ntfy.sh/private-topic'});
+  await channel.publish('message-one','floatshell://open');await channel.publish('message-one','floatshell://open');
+  const all=await channel.history('all',true);assert.equal(all.length,1);assert.equal(all[0].message,'小手机有新消息，打开查看。');
+  assert.equal((await channel.history(all[0].id,true)).length,0);
+  assert.equal((await channel.fetch(new Request('https://worker/private-topic/json?poll=1'))).status,200);
+  assert.equal((await channel.fetch(new Request('https://worker/wrong/json?poll=1'))).status,404);
+  assert.equal((await channel.fetch(new Request('https://worker/private-topic',{method:'POST',body:'untrusted'}))).status,404);
+});
 test('北京时间跨日与跨午夜免打扰',()=>{
   assert.equal(beijing(Date.parse('2026-12-07T16:00Z')).day,'2026-12-08');
   for(const hour of [15,16,23]) assert.equal(quiet(Date.parse(`2026-12-07T${hour}:00Z`)),true);

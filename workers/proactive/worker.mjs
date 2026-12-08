@@ -1,3 +1,4 @@
+import { NtfyChannel } from "./ntfy-channel.mjs";
 import { validateRequest, decisionRequest, responseText } from "./model.mjs";
 import { eligible, quiet, beijing, DECISION_PROMPT } from './policy.mjs';
 import { callReadTool } from './mcp.mjs';
@@ -18,6 +19,10 @@ export function validSubscription(s) {
 }
 export default {
   async fetch(req, env) {
+    const pathname = new URL(req.url).pathname;
+    if (['/v1/health','/v1/config'].includes(pathname) && req.method === 'GET') return json({ healthy: true, web_push_public_key: '' });
+    const pushTopic = env.NTFY_URL ? new URL(env.NTFY_URL).pathname : '';
+    if (pushTopic && (pathname === pushTopic || pathname.startsWith(pushTopic+'/')) && ['GET','HEAD'].includes(req.method)) return env.COORDINATOR.get(env.COORDINATOR.idFromName('private-owner')).fetch(req);
     const origin = req.headers.get('Origin');
     const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim());
     if (origin && !allowed.includes(origin)) return json({ error: 'Origin not allowed' }, 403);
@@ -40,7 +45,7 @@ export default {
 };
 
 export class Coordinator {
-  constructor(state, env) { this.state = state; this.env = env; this.running = false; }
+  constructor(state, env) { this.state = state; this.env = env; this.running = false; this.notifications = new NtfyChannel(state,env); }
   async body(req) {
     if (Number(req.headers.get('Content-Length') || 0) > 500000) throw new Error('Request too large');
     const reader = req.body?.getReader(); if (!reader) return {};
@@ -52,6 +57,7 @@ export class Coordinator {
   async fetch(req) {
     const path = new URL(req.url).pathname, now = Date.now();
     try {
+      if (this.notifications.topic() && path.startsWith('/'+this.notifications.topic())) return this.notifications.fetch(req);
       if (path === '/tick' && new URL(req.url).hostname === 'internal') {
         if (this.running) return json({ busy: true });
         this.running = true;
@@ -117,7 +123,7 @@ export class Coordinator {
         return json({ ok: true });
       }
       if (path === '/v1/push-info' && req.method === 'GET') {
-        const u = this.env.NTFY_URL ? new URL(this.env.NTFY_URL) : null;
+        const u = this.env.NTFY_URL ? new URL('/'+this.notifications.topic(),this.env.PUSH_SERVER_URL) : null;
         return json({ ntfyLink: u ? `ntfy://${u.host}${u.pathname}?display=${encodeURIComponent('小手机消息')}` : '', server: u?.origin || '', topic: u?.pathname.slice(1) || '', mcpConfigured: !!this.env.MCP_URL });
       }
       if (path === '/v1/push-test' && req.method === 'POST') {
@@ -206,6 +212,10 @@ export class Coordinator {
     for (const [key,value] of jobs) if (value.at < now - 2 * DAY) await store.delete(key);
     await store.put('lastRun', Date.now());
   }
+  async alarm() { await this.notifications.alarm(); }
+  webSocketMessage(ws, message) { if(message === 'ping')ws.send('pong'); }
+  webSocketClose(ws, code, reason) { try{ws.close(code,reason);}catch{} }
+  webSocketError(ws) { try{ws.close(1011,'Connection error');}catch{} }
   async log(entry) { const rows = await this.state.storage.get('diagnostics') || []; await this.state.storage.put('diagnostics', [...rows,entry].slice(-30)); }
   async notify(m) {
     const env = this.env, store = this.state.storage;
@@ -224,9 +234,7 @@ export class Coordinator {
     if (success) return true;
     try {
       if (env.NTFY_URL) {
-        const r = await fetch(env.NTFY_URL, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'text/plain; charset=utf-8', 'User-Agent': 'float-proactive/1.0', 'Click': `floatshell://open?url=${encodeURIComponent(url)}`, ...(env.NTFY_TOKEN ? { Authorization: `Bearer ${env.NTFY_TOKEN}` } : {}) }, body: `小手机有新消息，打开查看。` });
-        if (r.ok) return true;
-        await this.log({ at: Date.now(), action: 'push_error', channel: 'ntfy', status: r.status });
+        return await this.notifications.publish(m.id, `floatshell://open?url=${encodeURIComponent(url)}`);
       }
       if (env.BARK_KEY) {
         const r = await fetch(`${(env.BARK_URL || 'https://api.day.app').replace(/\/$/,'')}/push`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_key: env.BARK_KEY, title: m.name, body: m.text, url, group: 'float' }) });
