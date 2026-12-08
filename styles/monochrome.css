@@ -332,8 +332,11 @@
 .opening-satellites span:nth-child(4) { right:24%; top:14%; width:17px; animation-delay:-14s; }
 .opening-satellites span:nth-child(5) { right:15%; top:73%; width:30px; animation-delay:-8s; }
 @keyframes crystal-orbit { from { transform:translate3d(-5px,-16px,0) rotateY(-35deg) rotate(-15deg); opacity:.25; } to { transform:translate3d(12px,20px,0) rotateY(40deg) rotate(55deg); opacity:.85; } }
-.opening-wordmark { position:absolute; top:61%; left:0; width:100%; text-align:center; font:italic 56px/1.1 Georgia,"Times New Roman",serif; letter-spacing:-3px; color:#e9edf3; text-shadow:0 1px 0 #fff,0 6px 20px #ffffff15; }
-.opening-wordmark small { display:block; margin-top:18px; font:9px/1.7 Georgia,serif; letter-spacing:2px; color:#9a9da7; text-shadow:none; }
+.opening-wordmark { position:absolute; top:61%; left:0; width:100%; text-align:center; font:italic 76px/1.05 "Segoe Script","Gabriola","Segoe Print",Georgia,serif; letter-spacing:-2px; color:#a9c9e6; text-shadow:0 2px 0 #dff1ff,0 4px 0 #9dc5e8,0 7px 0 #5f88ae,0 12px 26px #0a1422b8; transform:perspective(760px) rotateX(7deg); }
+.opening-wordmark-text { position:relative; display:inline-block; background:linear-gradient(180deg,#ffffff 0%,#f4fbff 16%,#cfeaff 30%,#8fc2ee 46%,#5f95c8 52%,#d8f3ff 60%,#ffffff 74%,#b9dcf7 88%,#7fa9d0 100%); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 1px 0 #ffffffcc) drop-shadow(0 0 16px #cfeaff55); }
+.opening-wordmark-text::before { content:attr(data-text); position:absolute; left:4px; top:7px; z-index:-1; color:#6f9cc6; -webkit-text-fill-color:#6f9cc6; filter:blur(.35px); }
+.opening-wordmark-text::after { content:attr(data-text); position:absolute; left:-2px; top:-3px; z-index:1; color:#ffffff2e; -webkit-text-fill-color:#ffffff2e; filter:blur(.15px); }
+.opening-wordmark small { display:block; margin-top:16px; font:10px/1.7 Georgia,serif; letter-spacing:3px; color:#b9c2d1; text-shadow:0 1px 8px #000; }
 .opening-dedication { position:absolute; left:0; right:0; bottom:108px; text-align:center; }
 .opening-dedication span { display:block; margin-bottom:14px; color:#8d929c; font:italic 10px Georgia,serif; letter-spacing:.5px; }
 .opening-dedication strong { font:italic 22px Georgia,serif; font-weight:normal; color:#dce1e9; letter-spacing:.3px; }
