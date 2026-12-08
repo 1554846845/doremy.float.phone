@@ -1,10 +1,10 @@
-name: Build Android Shell APK
+﻿name: Build Android Shell APK
 
 on:
   workflow_dispatch:
     inputs:
       site_url:
-        description: "要加载的自部署站点地址（https://…）"
+        description: "瑕佸姞杞界殑鑷儴缃茬珯鐐瑰湴鍧€锛坔ttps://鈥︼級"
         required: false
         type: string
   push:
@@ -20,14 +20,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 可选签名：仓库 Secrets 配置了 SHELL_KEYSTORE_BASE64 等四项时产出已签名 release
+    # 鍙€夌鍚嶏細浠撳簱 Secrets 閰嶇疆浜?SHELL_KEYSTORE_BASE64 绛夊洓椤规椂浜у嚭宸茬鍚?release
     env:
       SHELL_KEYSTORE_BASE64: ${{ secrets.SHELL_KEYSTORE_BASE64 }}
       SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
       SHELL_KEY_ALIAS: ${{ secrets.SHELL_KEY_ALIAS }}
       SHELL_KEY_PASSWORD: ${{ secrets.SHELL_KEY_PASSWORD }}
-      # 个人自部署：未手动填写 site_url、仓库也没设 Variables 时，回退到我们自己的站点，
-      # 避免 APK 打到默认的 https://example.invalid 导致白屏。
+      # 涓汉鑷儴缃诧細鏈墜鍔ㄥ～鍐?site_url銆佷粨搴撲篃娌¤ Variables 鏃讹紝鍥為€€鍒版垜浠嚜宸辩殑绔欑偣锛?
+      # 閬垮厤 APK 鎵撳埌榛樿鐨?https://example.invalid 瀵艰嚧鐧藉睆銆?
       SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL || 'https://doremy-float-phone-six.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +40,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Gradle 版本必须与根 build.gradle 里的 AGP 匹配：AGP 8.9 要求
-      # Gradle 8.11.1 及以上。这两处是一对，改一处不改另一处必然失败。
+      # Gradle 鐗堟湰蹇呴』涓庢牴 build.gradle 閲岀殑 AGP 鍖归厤锛欰GP 8.9 瑕佹眰
+      # Gradle 8.11.1 鍙婁互涓娿€傝繖涓ゅ鏄竴瀵癸紝鏀逛竴澶勪笉鏀瑰彟涓€澶勫繀鐒跺け璐ャ€?
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.11.1"
@@ -102,23 +102,24 @@ jobs:
           name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk
 
-      # Artifact 下载需要登录 GitHub，手机端很麻烦；发布到站点 public/ 后
-      # 手机直接打开 https://站点/downloads/float-shell-<版本>.apk 就能装。
+      # Artifact 涓嬭浇闇€瑕佺櫥褰?GitHub锛屾墜鏈虹寰堥夯鐑︼紱鍙戝竷鍒扮珯鐐?public/ 鍚?
+      # 鎵嬫満鐩存帴鎵撳紑 https://绔欑偣/downloads/float-shell-<鐗堟湰>.apk 灏辫兘瑁呫€?
       - name: Publish signed APK to site downloads
         if: ${{ env.SHELL_KEYSTORE_FILE != '' }}
         run: |
           set -euo pipefail
           mkdir -p public/downloads
-          cp android-shell/app/build/outputs/apk/release/app-release.apk public/downloads/float-shell-1.0.31.apk
+          cp android-shell/app/build/outputs/apk/release/app-release.apk public/downloads/float-shell-1.0.32.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # .gitignore 里有 *.apk，必须 -f 才能把安装包提交进去。
-          git add -f public/downloads/float-shell-1.0.31.apk
+          # .gitignore 閲屾湁 *.apk锛屽繀椤?-f 鎵嶈兘鎶婂畨瑁呭寘鎻愪氦杩涘幓銆?
+          git add -f public/downloads/float-shell-1.0.32.apk
           if git diff --cached --quiet; then
             echo "APK unchanged, nothing to publish."
             exit 0
           fi
-          git commit -m "chore: publish float shell 1.0.31 apk"
-          # actions/checkout 默认是 detached HEAD，直接 git push 会报
-          # "not currently on a branch"，必须显式推到 main。
+          git commit -m "chore: publish float shell 1.0.32 apk"
+          # actions/checkout 榛樿鏄?detached HEAD锛岀洿鎺?git push 浼氭姤
+          # "not currently on a branch"锛屽繀椤绘樉寮忔帹鍒?main銆?
           git push origin HEAD:main
+
