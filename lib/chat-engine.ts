@@ -2057,12 +2057,21 @@ export async function buildChatPromptMessages(
         }
     }
 
-    const [memResults, coreResults, musicLocal, musicCloud] = await Promise.all([
+    const currentUserMessage = [...historyForPromptExpanded].reverse().find(msg => msg.role === "user" && typeof msg.content === "string" && msg.content.trim());
+    const currentUserText = currentUserMessage?.content ?? "";
+    const [memResults, coreResults, musicLocal, musicCloud, gameRecall] = await Promise.all([
         options?.isolatedPromptContext === true ? Promise.resolve(null) : retrieveMemoriesForPrompt(character.id, wbActivationContext, memConfig).catch(() => null),
         options?.isolatedPromptContext === true ? Promise.resolve(null) : retrieveCoreMemoriesForPrompt(character.id, memConfig).catch(() => null),
         buildMusicLocalMacro(),
         buildMusicCloudMacro(),
+        options?.isolatedPromptContext === true || session.isGroup || resolvedAppId !== "chat" || !currentUserText
+            ? Promise.resolve("")
+            : import("./game-memory/recall").then(m => m.recallGameContext(character.id, currentUserText)).catch(() => ""),
     ]);
+
+    if (resolvedAppId === "chat" && !session.isGroup && currentUserMessage?.id && (gameRecall || /泰拉瑞亚|星露谷|terraria|stardew/i.test(currentUserText))) {
+        await import("./game-memory/storage").then(m => m.markGameRecallTurn(character.id, currentUserMessage.id)).catch(() => {});
+    }
 
     const memoDigest = !session.isGroup && resolvedAppId === "chat" && memConfig.shortTermAllowedSources?.memo !== false && memoCapability?.enabled && memoCapability.mode !== "off"
         && toolsEnabled ? await buildMemoPromptDigest(character.id).catch(() => "")
@@ -2070,6 +2079,7 @@ export async function buildChatPromptMessages(
 
     const longTermMemories = [
         memResults ? formatLongTermMemories(memResults) : "",
+        gameRecall,
         memoDigest,
         // 生活共同事实已经由短期时间线的 life 条目注入；旧 buildLifeMemoryContext
         // 再把同一批事实拼进长期块，会让同一件事在提示词里出现两遍。
@@ -3212,7 +3222,13 @@ async function generateChatCompletionCore(
     }
 
     // Memory: increment event counter + check if summarization needed (non-blocking)
-    (async () => {
+    const isTerrariaChannel = options?.appId === "custom_app:terraria.channel"
+        || options?.appId?.startsWith("custom_app:app_terraria.channel_") === true;
+    const lastUserMessage = [...history].reverse().find(message => message.role === "user");
+    const isGameRecallChat = (options?.appId ?? "chat") === "chat" && !!lastUserMessage
+        && (/泰拉瑞亚|星露谷|terraria|stardew/i.test(lastUserMessage.content || "")
+            || await import("./game-memory/storage").then(m => m.listGameRecallTurnIds(character.id)).then(ids => ids.has(lastUserMessage.id)).catch(() => false));
+    if (!isTerrariaChannel && !isGameRecallChat) (async () => {
         try {
             incrementEventCounter(character.id); // user message
             incrementEventCounter(character.id); // AI reply

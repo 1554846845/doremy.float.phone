@@ -19,8 +19,12 @@ import {
 import type { MemoryVaultEntry } from "@/lib/memory-vault/types";
 
 const DB_NAME = "ai_phone_game_memory_v1";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "entries";
+const DIALOGUE_STORE = "dialogue";
+const RECALL_STORE = "recall_turns";
+
+export type GameDialogue = { id: string; characterId: string; game: string; who: string; playerText: string; reply: string; at: string };
 
 function hasBrowserApi(): boolean {
     return typeof window !== "undefined" && typeof indexedDB !== "undefined";
@@ -42,11 +46,64 @@ async function openDb(): Promise<IDBDatabase | null> {
                 store.createIndex("by_character", "characterId", { unique: false });
                 store.createIndex("by_character_created", ["characterId", "createdAt"], { unique: false });
             }
+            if (!db.objectStoreNames.contains(DIALOGUE_STORE)) {
+                const store = db.createObjectStore(DIALOGUE_STORE, { keyPath: "id" });
+                store.createIndex("by_character_game_at", ["characterId", "game", "at"], { unique: false });
+            }
+            if (!db.objectStoreNames.contains(RECALL_STORE)) db.createObjectStore(RECALL_STORE, { keyPath: "id" });
         });
     } catch (error) {
         console.warn("[game-memory] 打开数据库失败", error);
         return null;
     }
+}
+
+export async function markGameRecallTurn(characterId: string, messageId: string): Promise<void> {
+    if (!characterId || !messageId) return;
+    const db = await openDb();
+    if (!db) return;
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(RECALL_STORE, "readwrite");
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error ?? new Error("记录游戏回忆标记失败"));
+            tx.objectStore(RECALL_STORE).put({id: `${characterId}:${messageId}`, characterId, messageId});
+        });
+    } finally { db.close(); }
+}
+
+export async function listGameRecallTurnIds(characterId: string): Promise<Set<string>> {
+    const db = await openDb();
+    if (!db) return new Set();
+    try {
+        const rows = await runRequest<Array<{characterId: string; messageId: string}>>(db.transaction(RECALL_STORE, "readonly").objectStore(RECALL_STORE).getAll());
+        return new Set(rows.filter(row => row.characterId === characterId).map(row => row.messageId));
+    } finally { db.close(); }
+}
+
+export async function saveGameDialogue(row: GameDialogue): Promise<GameDialogue> {
+    if (!row.id || !row.characterId || !row.game || (!row.playerText && !row.reply)) throw new Error("游戏对话缺少必要字段。");
+    const db = await openDb();
+    if (!db) throw new Error("当前环境无法保存游戏对话。");
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(DIALOGUE_STORE, "readwrite");
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error ?? new Error("保存游戏对话失败"));
+            tx.objectStore(DIALOGUE_STORE).put(row);
+        });
+        return row;
+    } finally { db.close(); }
+}
+
+export async function listGameDialogue(characterId: string, game?: string): Promise<GameDialogue[]> {
+    const db = await openDb();
+    if (!db) return [];
+    try {
+        const rows = await runRequest<GameDialogue[]>(db.transaction(DIALOGUE_STORE, "readonly").objectStore(DIALOGUE_STORE).getAll());
+        return rows.filter(row => row.characterId === characterId && (!game || row.game === game))
+            .sort((a, b) => a.at.localeCompare(b.at));
+    } finally { db.close(); }
 }
 
 function makeId(): string {

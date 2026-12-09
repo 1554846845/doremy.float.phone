@@ -36,10 +36,12 @@ import {
 import { deleteMediaRef, isMediaStoreRef, loadMediaBlob, storeMediaBase64 } from "@/lib/media-cache-storage";
 import {
   addCustomAppGameMemory,
+  addCustomAppGameDialogue,
   addCustomAppMemory,
   addCustomAppTimelineEvent,
   importCustomAppGameMemory,
   listCustomAppGameMemories,
+  listCustomAppGameDialogue,
   listCustomAppVaultMemories,
   unimportCustomAppGameMemory,
   activateCustomAppWorld,
@@ -651,6 +653,8 @@ html, body { min-height: 100%; }
       add: function(payload){ return request('memory.add', payload || {}); },
       addGame: function(payload){ return request('gameMemory.add', payload || {}); },
       listGame: function(payload){ return request('gameMemory.list', payload || {}); },
+      addGameDialogue: function(payload){ return request('gameMemory.addDialogue', payload || {}); },
+      listGameDialogue: function(payload){ return request('gameMemory.listDialogue', payload || {}); },
       importGame: function(payload){ return request('gameMemory.import', payload || {}); },
       unimportGame: function(payload){ return request('gameMemory.unimport', payload || {}); },
       addTimeline: function(payload){ return request('memory.addTimeline', payload || {}); },
@@ -1245,7 +1249,7 @@ export function CustomAppRunner({
           media: ["pick", "save", "put", "get", "revoke", "delete", "download"],
           characters: ["list", "get", "readState", "writeState", "readRelations"],
           chat: ["getCurrentSession", "readHistory", "sendMessage", "sendCard", "updateCard", "writeHistory", "requestReply", "openConversation", "setContactState"],
-          memory: ["readCore", "readLongTerm", "readShortTerm", "search", "add", "addTimeline", "deleteTimeline", "removeTimeline", "suggest"],
+          memory: ["readCore", "readLongTerm", "readShortTerm", "search", "add", "addGame", "listGame", "addGameDialogue", "listGameDialogue", "importGame", "unimportGame", "addTimeline", "deleteTimeline", "removeTimeline", "suggest"],
           notifications: ["create", "list", "markRead", "markAllRead", "getBadge", "setBadge", "incrementBadge", "clearBadge"],
           tasks: ["schedule", "list", "cancel"],
           wallet: ["get", "pay"],
@@ -1991,6 +1995,14 @@ export function CustomAppRunner({
     if (action === "gameMemory.add") {
       requirePermission("memory.write");
       return addCustomAppGameMemory(app, record);
+    }
+    if (action === "gameMemory.addDialogue") {
+      requirePermission("memory.write");
+      return addCustomAppGameDialogue(record);
+    }
+    if (action === "gameMemory.listDialogue") {
+      requirePermission("memory.write");
+      return listCustomAppGameDialogue(record);
     }
     if (action === "gameMemory.list") {
       requirePermission("memory.write");

@@ -33,7 +33,9 @@ import { setAlarm as shellSetAlarm, setBrightness as shellSetBrightness, setDnd 
 import { loadCharacters } from "./character-storage";
 import {
   importGameMemory,
+  listGameDialogue,
   listGameMemories,
+  saveGameDialogue,
   saveGameMemory,
   unimportGameMemory,
 } from "./game-memory/storage";
@@ -209,6 +211,8 @@ const HOST_ACTION_PERMISSIONS: Record<string, CustomAppPermission[]> = {
   "chat.reply": ["chat.requestReply"],
   "chat.updateCard": ["chat.write", "chat.sendCard"],
   "memory.add": ["memory.write"],
+  "gameMemory.addDialogue": ["memory.write"],
+  "gameMemory.listDialogue": ["memory.write"],
   "memory.timeline": ["memory.write"],
   "memory.addTimeline": ["memory.write"],
   "memory.deleteTimeline": ["memory.write"],
@@ -2361,6 +2365,24 @@ export async function addCustomAppMemory(app: InstalledCustomApp, record: Record
 
 const GAME_MEMORY_CATEGORIES: GameMemoryCategory[] = ["milestone", "promise", "preference", "relationship"];
 
+export async function addCustomAppGameDialogue(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const row = {
+    id: cleanText(record.id, 200), characterId: cleanText(record.characterId, 160),
+    game: cleanText(record.game, 80) || "terraria", who: cleanText(record.who, 160),
+    playerText: cleanText(record.playerText, 5000), reply: cleanText(record.reply, 5000),
+    at: cleanText(record.at, 80) || new Date().toISOString(),
+  };
+  return { entry: await saveGameDialogue(row) };
+}
+
+export async function listCustomAppGameDialogue(record: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const characterId = cleanText(record.characterId, 160);
+  if (!characterId) throw new Error("gameMemory.listDialogue 需要 characterId。");
+  const game = cleanText(record.game, 80) || "terraria";
+  const limit = Math.max(1, Math.min(500, Number(record.limit ?? 140) || 140));
+  return { entries: (await listGameDialogue(characterId, game)).slice(-limit) };
+}
+
 /** 游戏记忆：先写独立库，绝不存在这里直接进主记忆库。 */
 export async function addCustomAppGameMemory(app: InstalledCustomApp, record: Record<string, unknown>): Promise<Record<string, unknown>> {
   const characterId = cleanText(record.characterId, 160);
@@ -2983,6 +3005,10 @@ export async function executeCustomAppHostAction(
       return addCustomAppMemory(app, payload);
     case "gameMemory.add":
       return addCustomAppGameMemory(app, payload);
+    case "gameMemory.addDialogue":
+      return addCustomAppGameDialogue(payload);
+    case "gameMemory.listDialogue":
+      return listCustomAppGameDialogue(payload);
     case "gameMemory.list":
       return listCustomAppGameMemories(payload);
     case "memory.readVault":

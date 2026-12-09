@@ -23,6 +23,8 @@ import type { NativeTimelineEntry } from "./short-term-assembler";
 import { generateEmbedding, resolveEmbeddingModel } from "./memory-embedding";
 import { simpleLLMCall } from "./api-helpers";
 import { maybeRunCoreMemoryPipeline, runCoreMemoryPipeline } from "./core-memory-builder";
+import { listGameRecallTurnIds } from "./game-memory/storage";
+import { excludeGameRecallTurns } from "./game-memory/recall-filter";
 
 /** Per-character lock to prevent concurrent summarization. */
 const summarizingSet = new Set<string>();
@@ -35,6 +37,8 @@ const summarizingSet = new Set<string>();
 function isShortTermOnlyCustomAppEntry(entry: NativeTimelineEntry): boolean {
     if (entry.sourceApp !== "custom_app") return false;
     const appId = String(entry.customAppId || "");
+    if (appId === "terraria.channel" || appId === "custom_app:terraria.channel"
+        || appId.startsWith("app_terraria.channel_") || appId.startsWith("custom_app:app_terraria.channel_")) return true;
     return appId === "heartcraft.doris"
         || appId.startsWith("app_heartcraft.doris_")
         || entry.customAppName === "心意手作工坊";
@@ -107,10 +111,12 @@ export async function runSummarizationPipeline(
         ) ?? undefined;
     // 长期总结来源独立于短期提示词来源开关；关闭短期注入不应阻止重要经历进入长期记忆。
     // 心意手作等纯操作流水例外：它们只走短期时间线，不参与长期总结。
-    const allEntries = filterTimelineByAllowedSources(
-        loadNativeTimeline(characterId, { ...(afterTimestamp ? { afterTimestamp } : {}), memoryTarget: options?.writeLongTermMemory === false ? "core" : "long_term" }),
+    const recallTurnIds = await listGameRecallTurnIds(characterId).catch(() => new Set<string>());
+    const allEntries = excludeGameRecallTurns(filterTimelineByAllowedSources(
+        loadNativeTimeline(characterId, { memoryTarget: options?.writeLongTermMemory === false ? "core" : "long_term" }),
         config.longTermAllowedSources ?? config.shortTermAllowedSources,
-    ).filter(entry => !isShortTermOnlyCustomAppEntry(entry) && entry.sourceDetail !== "life_shared_event");
+    ), recallTurnIds).filter(entry => (!afterTimestamp || entry.timestamp > afterTimestamp)
+        && !isShortTermOnlyCustomAppEntry(entry) && entry.sourceDetail !== "life_shared_event");
 
     if (allEntries.length < 4) {
         if (!options?.force) resetEventCounter(characterId);
