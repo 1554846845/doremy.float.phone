@@ -48,6 +48,15 @@ export async function recallGameContext(characterId: string, query: string): Pro
         // recall context only; never import them into the main memory vault.
         for (const row of readCustomAppCollection(id, "game_short_memory")) {
             if (String(row.characterId || "") !== characterId || row.game !== "terraria") continue;
+            if (Array.isArray(row.turns)) {
+                for (const item of row.turns) {
+                    if (!item || typeof item !== "object") continue;
+                    const turn = item as Record<string, unknown>;
+                    const text = String(turn.text || "").trim();
+                    if (text) rows.push({ game: "terraria", at: String(turn.at || row.endAt || ""), text });
+                }
+                continue;
+            }
             const content = String(row.content || "").trim();
             if (content) rows.push({ game: "terraria", at: String(row.endAt || row.createdAt || ""), text: content });
         }
