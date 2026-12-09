@@ -265,6 +265,7 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                          <span>WINTER CORRESPONDENCE</span>
                      </div>
                     <div className="chat-winter-note"><p>雪落无声，<br />话有回音。</p><span>LET IT SNOW<br /><i>stay a little longer.</i></span></div>
+                    <button onClick={() => location.assign("/data-recovery")} style={{ display: "inline-block", marginBottom: 14, fontSize: 14, color: "var(--c-text-title)", background: "transparent", border: 0, textDecoration: "underline" }}>聊天或角色不见了？检查并保全原数据</button>
                     <div className="chat-search-bar">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--c-icon)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                         <input
