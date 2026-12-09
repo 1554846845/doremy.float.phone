@@ -705,6 +705,7 @@ export const BilingualTextBlock = memo(function BilingualTextBlock({
             <button
                 type="button"
                 className="chat-bilingual-toggle"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                     e.stopPropagation();
                     setExpanded(v => !v);
