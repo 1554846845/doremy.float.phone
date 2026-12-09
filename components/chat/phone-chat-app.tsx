@@ -1,5 +1,4 @@
 "use client";
-import { WinterSnow } from "@/components/ui/winter-snow";
 
 import { memo, useState, useEffect, useRef } from "react";
 import { ChatMessageList } from "./chat-message-list";
@@ -261,7 +260,6 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
             {...(hideTabBar ? { "data-tabbar-hidden": "" } : {})}
         >
             {/* Homepage appearance CSS is the lowest chat styling layer. */}
-            <WinterSnow />
             {chatAppCSS && <SessionCustomCSS css={chatAppCSS} scope=".chat-app" />}
             {/* The Main Content Area */}
             <div className="chat-main-content relative flex-1 flex flex-col overflow-hidden" {...(activeSession || activeMascot ? { "data-covered-by-room": "" } : {})}>

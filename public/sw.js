@@ -6,7 +6,7 @@
 // “Loading chunk ... failed”，而且错误页本身也加载不出来，只能清数据。
 // 现在只缓存图片/字体这类“坏了也只是不好看”的资源；JS/CSS 交给浏览器 HTTP
 // 缓存（Next 的 chunk 带内容 hash，天然可以长期缓存）。
-const CACHE_VERSION = "ai-phone-pwa-v25";
+const CACHE_VERSION = "ai-phone-pwa-v23";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

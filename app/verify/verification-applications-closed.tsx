@@ -21,7 +21,7 @@ export function VerificationApplicationsClosed() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    document.title = "Winter · 资格查询";
+    document.title = "Float · 资格查询";
     try {
       setCheckCode(window.localStorage.getItem(QUERY_CODE_KEY) || "");
     } catch { /* ignore */ }
@@ -65,7 +65,7 @@ export function VerificationApplicationsClosed() {
 
   return (
     <main className="vr-root">
-      <div className="vr-brand">Winter</div>
+      <div className="vr-brand">Float</div>
       <div className="vr-brand-sub">访问资格查询 · Adult Verification</div>
 
       <section className="vr-card">
@@ -111,7 +111,7 @@ export function VerificationApplicationsClosed() {
       </section>
 
       <Link className="vr-back" href="/">← 返回登录页</Link>
-      <div className="vr-footer">WINTER · ACCESS STATUS</div>
+      <div className="vr-footer">FLOAT · ACCESS STATUS</div>
     </main>
   );
 }

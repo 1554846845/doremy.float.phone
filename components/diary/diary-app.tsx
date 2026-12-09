@@ -1,10 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ChevronLeft, Mail, StickyNote } from "lucide-react";
-import { DiarySnow } from "./diary-snow";
-import { WinterMusicBox } from "./winter-music-box";
-import { runDiaryEntryTimerCheck } from "@/lib/diary-entry-timer-service";
+import { useState } from "react";
+import { BookOpenText, ChevronLeft, StickyNote } from "lucide-react";
 
 import { DiaryEntriesApp } from "./diary-entries-app";
 import { NoteWallApp } from "./note-wall-app";
@@ -20,7 +17,6 @@ const NOTE_WALL_UI_ENABLED = false;
 
 export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
   const [view, setView] = useState<DiaryView>("home");
-  useEffect(() => { void runDiaryEntryTimerCheck({ catchUp: true }); }, []);
   const todayLabel = new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "2-digit",
@@ -36,8 +32,6 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
 
   return (
     <section className="diary-app">
-      <DiarySnow />
-      <WinterMusicBox />
       <header className="diary-app-header">
         <button type="button" className="diary-icon-btn" onClick={onClose} aria-label="返回桌面">
           <ChevronLeft size={20} />
@@ -50,25 +44,25 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
       </header>
 
       <main className="diary-home">
-        <div className="diary-home-intro"><span>LETTERS IN THE SNOW</span><h2>见字，如晤。</h2><p>有些话，留在安静的夜里。</p></div>
         <button type="button" className="diary-feature-card diary-feature-card-entry" onClick={() => setView("entries")}>
-          <span className="diary-envelope-fold" aria-hidden="true" />
+          <span className="diary-feature-punches diary-feature-punches-left" aria-hidden="true" />
+          <span className="diary-feature-punches diary-feature-punches-right" aria-hidden="true" />
           <span className="diary-feature-card-head">
-            <span className="diary-feature-label">PRIVATE CORRESPONDENCE</span>
+            <span className="diary-feature-label">DIARY</span>
             <span className="diary-feature-number">{todayLabel}</span>
           </span>
           <span className="diary-feature-main">
             <span className="diary-feature-icon">
-              <Mail size={21} strokeWidth={1} />
+              <BookOpenText size={20} strokeWidth={1.55} />
             </span>
             <span>
               <strong>日记</strong>
-              <em>角色写给你的未寄之信</em>
+              <em>角色写下的纸页和片段</em>
             </span>
           </span>
           <span className="diary-feature-bottom" aria-hidden="true">
-            <span className="diary-envelope-signature">Yours, always</span>
-            <span className="diary-feature-weather">NO. 001 · 点击拆阅</span>
+            <span className="diary-feature-barcode" />
+            <span className="diary-feature-weather">SUNNY 24C / HUM 62%</span>
           </span>
         </button>
 

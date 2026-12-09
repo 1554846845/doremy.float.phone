@@ -1,5 +1,4 @@
 "use client";
-import { WinterSnow } from "@/components/ui/winter-snow";
 
 import { loadVirtualLifeState, saveVirtualLifeState } from "@/lib/life/life-storage";
 import { getActorClock, getCurrentActorSchedule, resolveActorLifeNow, settleActorTimelineToNow } from "@/lib/life/life-runtime";
@@ -6203,7 +6202,6 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
     return (
         <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(showSettings ? { "data-settings-open": "" } : {})}>
-            {!bgImageResolved && <WinterSnow />}
             {/* CSS priority: session > global chat info > homepage appearance CSS. */}
             {globalChatCSS && (
                 <SessionCustomCSS css={globalChatCSS} scope={`.session-${session.id}`} />

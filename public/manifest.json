@@ -1,7 +1,7 @@
 {
-    "name": "咚咚机",
-    "short_name": "咚咚机",
-    "description": "咚咚机 · Winter",
+    "name": "float",
+    "short_name": "float",
+    "description": "float",
     "id": "/",
     "start_url": "/",
     "scope": "/",

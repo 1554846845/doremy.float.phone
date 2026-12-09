@@ -70,8 +70,8 @@ export const DEFAULT_THEATER_READER_PREFS: TheaterReaderPrefs = {
     fontSize: 17,
     family: "serif",
     lineHeight: 2,
-    color: "#e5e7ee",
-    paper: "#191b21",
+    color: "#211f1c",
+    paper: "#f7f3ec",
 };
 
 export function loadTheaterReaderPrefs(): TheaterReaderPrefs {

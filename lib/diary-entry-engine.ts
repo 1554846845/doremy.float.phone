@@ -10,7 +10,7 @@ import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { formatDiaryEntryContext, parseDiaryEntryContent, type ParsedDiaryEntry } from "./diary-entry-utils";
 import type { DiaryEntry, DiaryEntryTrigger } from "./diary-entry-types";
-import { beginDiaryGeneration, endDiaryGeneration, isDiaryGenerating } from "./diary-generating-tracker";
+import { beginDiaryGeneration, endDiaryGeneration } from "./diary-generating-tracker";
 
 type ResolvedDiaryEntryGeneration = {
   character: Character;
@@ -78,17 +78,7 @@ async function resolveDiaryEntryGeneration(
     diaryEntryContext: formatDiaryEntryContext(entries),
   });
 
-  // Also apply to saved/custom presets; preserve the existing JSON/block contract.
-  messages.push({ role: "system", content: [
-    "本次日记正文请写成一封完整的私人来信，使用角色第一人称，正文 600～1000 个汉字（不含 JSON 字段名和重复的 blocks）。",
-    "用 5～8 个自然段，结合上下文里当天真实发生的对话细节、情绪转折、感官与动作，以及当时没有说出口的小心思，写出从开头到落款完整的情绪弧线。",
-    "避免只有几句总结、流水账或空泛抒情；不得编造上下文中不存在的共同经历。当天没有新对话时，可以围绕已有记忆与当下心境写信，明确是回想或想象。",
-    "保持既有 JSON 输出格式：title、mood、weather、tags、body、blocks；body 为完整来信，blocks 的 paragraph 必须承载同样的全部正文，不要在正文外追加解释。",
-  ].join("\n") });
-
-  // The JSON carries the prose twice (body and blocks); allow enough output.
-  const diaryPreset = preset ? { ...preset, openai_max_tokens: Math.max(6000, Number(preset.openai_max_tokens) || 0) } : preset;
-  return { character, apiConfig, preset: diaryPreset, regexes, messages, userName };
+  return { character, apiConfig, preset, regexes, messages, userName };
 }
 
 export async function generateDiaryEntryForCharacter(
@@ -98,7 +88,6 @@ export async function generateDiaryEntryForCharacter(
 ): Promise<ParsedDiaryEntry> {
   // Tracked at the engine so every caller (manual + background timer) shows up
   // in the diary app's "generating" indicator, even across app re-entry.
-  if (isDiaryGenerating(characterId)) throw new ChatEngineError("这个角色正在写日记，请稍后再试。");
   beginDiaryGeneration(characterId);
   try {
     const resolved = await resolveDiaryEntryGeneration(characterId, entries);
@@ -110,10 +99,7 @@ export async function generateDiaryEntryForCharacter(
       { characterName: `日记:${resolved.character.name}`, userName: resolved.userName },
       { appId: "diary", appTags: ["diary", "entries"] },
     );
-    if (!raw.trim()) throw new ChatEngineError("日记内容为空，请稍后重试。");
-    const draft = parseDiaryEntryContent(raw);
-    if (!draft.body.trim()) throw new ChatEngineError("日记内容为空，请稍后重试。");
-    return draft;
+    return parseDiaryEntryContent(raw);
   } finally {
     endDiaryGeneration(characterId);
   }

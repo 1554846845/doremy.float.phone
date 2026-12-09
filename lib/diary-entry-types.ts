@@ -64,7 +64,7 @@ export type DiaryEntryTimerSettings = {
 };
 
 export const DEFAULT_DIARY_ENTRY_TIMER_SETTINGS: DiaryEntryTimerSettings = {
-  enabled: true,
+  enabled: false,
   intervalHours: 24,
   characterIds: [],
   lastRunAtByCharacter: {},
