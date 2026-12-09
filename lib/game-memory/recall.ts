@@ -44,6 +44,13 @@ export async function recallGameContext(characterId: string, query: string): Pro
         if (app.manifest?.id === "terraria.channel" || app.id === "terraria.channel" || app.id.startsWith("app_terraria.channel_")) ids.add(app.id);
     }
     for (const id of ids) {
+        // Channel summaries remain in the channel's own storage. Read them as
+        // recall context only; never import them into the main memory vault.
+        for (const row of readCustomAppCollection(id, "game_short_memory")) {
+            if (String(row.characterId || "") !== characterId || row.game !== "terraria") continue;
+            const content = String(row.content || "").trim();
+            if (content) rows.push({ game: "terraria", at: String(row.endAt || row.createdAt || ""), text: content });
+        }
         for (const row of readCustomAppCollection(id, "game_dialogue")) {
             if (String(row.characterId || "") !== characterId || (row.game && row.game !== "terraria")) continue;
             const player = String(row.playerText || "").trim();
