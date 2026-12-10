@@ -9,6 +9,7 @@ import { FOCUS_COMPANION_APP_ID } from "@/lib/builtin-apps/focus-companion-meta"
 import {
   ensureFocusCompanionBuiltinDataMigrated,
   ensureHeartcraftBuiltinDataMigrated,
+  ensureTerrariaChannelDataMigrated,
   isCustomAppMediaRefReferenced,
   readCustomAppCollection,
   uninstallCustomAppAsync,
@@ -971,16 +972,23 @@ export function CustomAppRunner({
   const [builtinStorageReady, setBuiltinStorageReady] = useState(!isBuiltinHtmlApp);
   const [builtinStorageError, setBuiltinStorageError] = useState("");
   useEffect(() => {
-    if (app.id !== HEARTCRAFT_APP_ID && app.id !== FOCUS_COMPANION_APP_ID) {
+    const isTerrariaChannel = app.manifest?.id === "terraria.channel"
+      || app.id === "terraria.channel"
+      || app.id.startsWith("app_terraria.channel_");
+    if (app.id !== HEARTCRAFT_APP_ID && app.id !== FOCUS_COMPANION_APP_ID && !isTerrariaChannel) {
       setBuiltinStorageReady(true);
       return;
     }
     let active = true;
     setBuiltinStorageReady(false);
     setBuiltinStorageError("");
+    // 泰拉瑞亚通道：先把历史上不同运行 id 的即时记忆/短期分组归并到当前实例，
+    // 再交给通道页面读写，避免"重新导入后记录全没了"。
     const migration = app.id === FOCUS_COMPANION_APP_ID
       ? ensureFocusCompanionBuiltinDataMigrated()
-      : ensureHeartcraftBuiltinDataMigrated();
+      : app.id === HEARTCRAFT_APP_ID
+        ? ensureHeartcraftBuiltinDataMigrated()
+        : ensureTerrariaChannelDataMigrated(app.id);
     void migration.then(() => {
       if (active) setBuiltinStorageReady(true);
     }).catch(error => {
@@ -2374,7 +2382,11 @@ export function CustomAppRunner({
           <p className="mt-1 break-words">{builtinStorageError}</p>
           <button type="button" className="mt-3 rounded-xl bg-red-600 px-3 py-2 text-white" onClick={() => {
             setBuiltinStorageError("");
-            void (app.id === FOCUS_COMPANION_APP_ID ? ensureFocusCompanionBuiltinDataMigrated() : ensureHeartcraftBuiltinDataMigrated())
+            void (app.id === FOCUS_COMPANION_APP_ID
+              ? ensureFocusCompanionBuiltinDataMigrated()
+              : app.id === HEARTCRAFT_APP_ID
+                ? ensureHeartcraftBuiltinDataMigrated()
+                : ensureTerrariaChannelDataMigrated(app.id))
               .then(() => setBuiltinStorageReady(true))
               .catch(error => setBuiltinStorageError(error instanceof Error ? error.message : String(error)));
           }}>重试</button>

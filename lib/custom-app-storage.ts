@@ -1152,6 +1152,84 @@ export async function ensureFocusCompanionBuiltinDataMigrated(): Promise<void> {
   return focusCompanionMigrationPromise;
 }
 
+
+/** 泰拉瑞亚通道的 canonical manifest id。 */
+const TERRARIA_CHANNEL_MANIFEST_ID = "terraria.channel";
+let terrariaChannelMigrationPromise: Promise<void> | null = null;
+
+/**
+ * 归并「泰拉瑞亚通道」的历史数据。
+ *
+ * 曾经每导入一次整包就会生成新的运行 id（app_terraria.channel_<ts>），数据按运行 id
+ * 分集合存放，于是新实例看不到旧实例的即时记忆/短期分组。这里把所有泰拉瑞亚通道运行 id
+ * 的集合按行归并到当前实例（默认取最近安装的那个），幂等；不改写也不删除旧 key。
+ */
+export async function ensureTerrariaChannelDataMigrated(preferredId?: string): Promise<void> {
+  if (terrariaChannelMigrationPromise) return terrariaChannelMigrationPromise;
+  terrariaChannelMigrationPromise = (async () => {
+    await hydrateKvDb();
+    const installed = loadInstalledCustomApps()
+      .filter(app => normalizeCustomAppManifestId(app.manifest?.id) === TERRARIA_CHANNEL_MANIFEST_ID)
+      .sort((a, b) => String(b.updatedAt ?? b.installedAt ?? "").localeCompare(String(a.updatedAt ?? a.installedAt ?? "")));
+    const targetId = cleanId(preferredId)
+      || cleanId(installed[0]?.id)
+      || TERRARIA_CHANNEL_MANIFEST_ID;
+
+    const ids = new Set<string>([targetId, TERRARIA_CHANNEL_MANIFEST_ID]);
+    for (const app of installed) ids.add(cleanId(app.id));
+    for (const key of kvKeysWithPrefix(CUSTOM_APP_DATA_PREFIX)) {
+      const suffix = key.slice(CUSTOM_APP_DATA_PREFIX.length);
+      const slash = suffix.indexOf("/");
+      const id = slash >= 0 ? suffix.slice(0, slash) : suffix;
+      if (id === TERRARIA_CHANNEL_MANIFEST_ID || id.startsWith("app_terraria.channel_")) ids.add(id);
+    }
+
+    const collections = new Set<string>();
+    const packedById = new Map<string, Record<string, unknown>>();
+    for (const id of ids) {
+      const packedRaw = kvGet(`${CUSTOM_APP_DATA_PREFIX}${id}`);
+      if (packedRaw) {
+        try {
+          const packed = JSON.parse(packedRaw) as unknown;
+          if (packed && typeof packed === "object" && !Array.isArray(packed)) {
+            packedById.set(id, packed as Record<string, unknown>);
+            Object.keys(packed as Record<string, unknown>).forEach(name => collections.add(name));
+          }
+        } catch {
+          // 解析不了的旧整包保持原样。
+        }
+      }
+      for (const key of kvKeysWithPrefix(`${CUSTOM_APP_DATA_PREFIX}${id}/`)) {
+        const name = key.slice(`${CUSTOM_APP_DATA_PREFIX}${id}/`.length);
+        if (name) collections.add(name);
+      }
+    }
+    if (collections.size === 0) return;
+
+    for (const collection of collections) {
+      const sources: Array<Array<Record<string, unknown>>> = [];
+      for (const id of ids) {
+        if (id === targetId) continue;
+        const packedRows = packedById.get(id)?.[collection];
+        if (Array.isArray(packedRows)) {
+          sources.push(packedRows.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object" && !Array.isArray(row))));
+        }
+        sources.push(parseCollectionRows(kvGet(customAppCollectionKey(id, collection))));
+      }
+      // 目标实例自己的行放最后：id 冲突时以它为准。
+      sources.push(parseCollectionRows(kvGet(customAppCollectionKey(targetId, collection))));
+      const merged = mergeHeartcraftRows(sources);
+      if (merged.length > 0) {
+        await kvSetAsync(customAppCollectionKey(targetId, collection), JSON.stringify(merged));
+      }
+    }
+  })().catch(error => {
+    terrariaChannelMigrationPromise = null;
+    throw error;
+  });
+  return terrariaChannelMigrationPromise;
+}
+
 export function readCustomAppCollection(appId: string, collection: string): Array<Record<string, unknown>> {
   migrateLegacyCustomAppData(appId);
   const raw = kvGet(customAppCollectionKey(appId, collection));
@@ -1372,8 +1450,14 @@ export async function loadCustomAppPackage(file: File): Promise<InstalledCustomA
     }
   }
 
+  // 同一个 manifest.id 已经装过时，沿用原来的运行 id：导入新版本应更新原 App，
+  // 而不是新建一个命名空间把旧数据（即时记忆、短期分组等）甩在身后。
+  const existingRuntimeId = loadInstalledCustomApps()
+    .filter(app => normalizeCustomAppManifestId(app.manifest?.id) === normalizeCustomAppManifestId(manifest.id))
+    .sort((a, b) => String(b.updatedAt ?? b.installedAt ?? "").localeCompare(String(a.updatedAt ?? a.installedAt ?? "")))[0]?.id;
+
   return {
-    id: generateCustomAppRuntimeId(manifest.id || manifest.name),
+    id: cleanId(existingRuntimeId) || generateCustomAppRuntimeId(manifest.id || manifest.name),
     name: manifest.name,
     version: manifest.version,
     author: manifest.author,
