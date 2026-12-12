@@ -1604,9 +1604,19 @@ export function ToolboxSettings() {
                                 <label className="menu-desc ml-1">服务器 URL</label>
                                 <Input value={editMcp.url} placeholder="https://mcp-server.example.com" onChange={e => setM({ url: e.target.value })} />
                             </div>
-                            <div className="flex items-center justify-between gap-3">
-                                <span className="menu-desc">直连模式（浏览器直接请求，本机/内网 MCP 必开；需服务器允许 CORS，仅支持 Streamable HTTP）</span>
-                                <Toggle className="flex-none" checked={editMcp.directFetch ?? false} onChange={c => setM({ directFetch: c })} />
+                            <div className="flex flex-col gap-1">
+                                <label className="menu-desc ml-1">请求模式</label>
+                                <Select value={editMcp.directFetch ? "direct" : "server"} onChange={e => setM({ directFetch: e.target.value === "direct" })}>
+                                    <option value="direct">直连（浏览器直接请求）</option>
+                                    <option value="server">服务端中转</option>
+                                </Select>
+                                <span className="menu-desc ml-1">直连跳过云端函数，适合小红书翻楼层、回复等慢操作；需 HTTPS 和服务端 CORS，仅支持 Streamable HTTP（/mcp）。直连失败会提示错误，请修复后重试。</span>
+                            </div>
+                            <div className="flex flex-col gap-1">
+                                <label className="menu-desc ml-1">工具请求超时（秒）</label>
+                                <Input type="number" min={10} max={600} value={(editMcp.requestTimeoutMs ?? 180000) / 1000}
+                                    onChange={e => { const seconds = Number(e.target.value); if (Number.isFinite(seconds) && seconds >= 10 && seconds <= 600) setM({ requestTimeoutMs: seconds * 1000 }); }} />
+                                <span className="menu-desc ml-1">默认 180 秒，直连最长 600 秒，中转最长 285 秒（还受部署平台上限约束）。超时后请先确认评论是否已发送，避免重复操作。</span>
                             </div>
                             <div className="flex flex-col gap-1">
                                 <label className="menu-desc ml-1">工具描述</label>

@@ -1,3 +1,4 @@
+import { directMcpFetch } from "./mcp-direct-fetch";
 import { getListenSnapshot } from "./listen-together/runtime";
 import { isListenTool, executeListenTool } from "./listen-together/tools";
 import type {
@@ -245,7 +246,7 @@ async function proxyFetch(
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     if (options.timeoutMs && options.timeoutMs > 0) {
         timeoutController = new AbortController();
-        timeoutId = setTimeout(() => timeoutController!.abort(), options.timeoutMs);
+        timeoutId = setTimeout(() => timeoutController!.abort(), options.timeoutMs + 2000);
         signal = combineAbortSignals(options.signal, timeoutController.signal);
     }
 
@@ -259,6 +260,7 @@ async function proxyFetch(
                 method: options.method || "POST",
                 headers: options.headers || {},
                 body: options.body,
+                timeoutMs: options.timeoutMs,
             }),
         });
 
@@ -306,35 +308,6 @@ export async function testBuiltinSearchConnection(
     }
     const results = Array.isArray(payload.results) ? payload.results : [];
     return { resultCount: results.length, message: results.length ? "连接成功，已返回 " + results.length + " 条搜索结果。" : "接口连接成功，但测试关键词没有返回结果。" };
-}
-
-// 直连模式：浏览器直接请求 MCP（本机/局域网地址服务端代理天然不可达且被 SSRF 防线拦截）。
-// 需要 MCP 服务器允许 CORS；仅支持 Streamable HTTP（POST）。
-async function directMcpFetch(
-    url: string,
-    options: { headers?: Record<string, string>; body?: unknown; signal?: AbortSignal },
-): Promise<{ status: number; text: string; headers: Record<string, string> }> {
-    throwIfAborted(options.signal);
-    let res: Response;
-    try {
-        res = await fetch(url, {
-            method: "POST",
-            headers: options.headers,
-            body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-            signal: options.signal,
-        });
-    } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") throw err;
-        throw new Error("直连请求失败：无法连接 MCP 服务器，或被浏览器 CORS 拦截。"
-            + "请确认服务器已启动、地址端口正确，且允许了跨域（Access-Control-Allow-Origin）。");
-    }
-    const text = await res.text();
-    const headers: Record<string, string> = {};
-    const sessionId = res.headers.get("mcp-session-id");
-    if (sessionId) headers["mcp-session-id"] = sessionId;
-    const wwwAuth = res.headers.get("www-authenticate");
-    if (wwwAuth) headers["www-authenticate"] = wwwAuth;
-    return { status: res.status, text, headers };
 }
 
 function truncate(text: string): string {
@@ -4794,8 +4767,6 @@ const MCP_OAUTH_DISCOVERY_TIMEOUT_MS = 8000;
 // In-memory caches
 const _mcpSessions = new Map<string, string>(); // serverId → sessionId
 const _mcpSseEndpoints = new Map<string, string>(); // serverId → resolved message endpoint URL
-// 直连失败（服务端没开 CORS / 混合内容）后记住，后续请求直接用代理，避免每次先失败一遍
-const _mcpDirectBlocked = new Set<string>();
 
 /**
  * Detect if an MCP server uses SSE transport (by URL pattern).
@@ -4917,7 +4888,9 @@ async function mcpRequest(
     useSse?: boolean,
     signal?: AbortSignal,
     directFetch?: boolean,
+    requestTimeoutMs = 180_000,
 ): Promise<{ result?: unknown; error?: { code: number; message: string }; headers: Record<string, string> }> {
+    requestTimeoutMs = Number.isFinite(requestTimeoutMs) ? Math.max(10_000, Math.min(requestTimeoutMs, 600_000)) : 180_000;
     throwIfAborted(signal);
     const headers: Record<string, string> = {
         "Content-Type": "application/json",
@@ -4937,25 +4910,13 @@ async function mcpRequest(
     const proxyMethod = useSse ? "SSE_REQUEST" : "POST";
 
     let res: { status: number; text: string; headers: Record<string, string> };
-    // 默认仍走 /api/tool-proxy：手机不一定能直连到电脑的 Tailscale/Funnel 地址，
-    // 直连失败时 fetch 会一直挂到系统超时（表现为“所有工具都超时”）。
-    // 需要直连（例如发布笔记超过 Vercel 120s 上限）时，在 MCP 设置里手动打开「直连」。
-    const canDirect = (directFetch ?? false) && !useSse && !_mcpDirectBlocked.has(serverUrl);
-    if (canDirect) {
-        try {
-            res = await directMcpFetch(serverUrl, { headers, body, signal });
-        } catch (error) {
-            if (signal?.aborted) throw error;
-            _mcpDirectBlocked.add(serverUrl);
-            res = await proxyFetch(serverUrl, { method: proxyMethod, headers, body, signal });
-        }
+    if (directFetch) {
+        if (useSse) throw new Error("浏览器直连仅支持 Streamable HTTP，请将 /sse 地址改为服务提供的 /mcp 地址，或选择服务端中转。");
+        res = await directMcpFetch(serverUrl, { headers, body, signal,
+            timeoutMs: method === "tools/call" ? requestTimeoutMs : 30_000 });
     } else {
-        res = await proxyFetch(serverUrl, {
-            method: proxyMethod,
-            headers,
-            body,
-            signal,
-        });
+        res = await proxyFetch(serverUrl, { method: proxyMethod, headers, body, signal,
+            timeoutMs: method === "tools/call" ? Math.min(requestTimeoutMs, 285_000) : 30_000 });
     }
 
     if (res.status === 401) {
@@ -5027,7 +4988,7 @@ async function mcpInitialize(server: McpServerConfig, signal?: AbortSignal): Pro
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {},
         clientInfo: MCP_CLIENT_INFO,
-    }, authHeaders, false, useSse, signal, server.directFetch);
+    }, authHeaders, false, useSse, signal, server.directFetch, server.requestTimeoutMs);
 
     // Handle 401 — 按来源分流：应用登录网关 / 真 OAuth 服务器 / Token 失效
     if (initRes.error?.code === 401) {
@@ -5049,7 +5010,7 @@ async function mcpInitialize(server: McpServerConfig, signal?: AbortSignal): Pro
     await mcpRequest(requestUrl, "notifications/initialized", {}, {
         ...authHeaders,
         ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
-    }, true, useSse, signal, server.directFetch);
+    }, true, useSse, signal, server.directFetch, server.requestTimeoutMs);
 
     return { success: true };
 }
@@ -5068,7 +5029,7 @@ async function ensureTokenFresh(server: McpServerConfig, signal?: AbortSignal): 
                 protocolVersion: MCP_PROTOCOL_VERSION,
                 capabilities: {},
                 clientInfo: MCP_CLIENT_INFO,
-            }, undefined, false, undefined, signal, server.directFetch);
+            }, undefined, false, undefined, signal, server.directFetch, server.requestTimeoutMs);
             const resolved = await resolveMcpOAuthMetadata(server.url, probe.headers["www-authenticate"] || "", signal);
             tokenEndpoint = resolved.metadata.token_endpoint;
             server.oauthTokenEndpoint = tokenEndpoint;
@@ -5433,7 +5394,7 @@ async function executeMcpTool(server: McpServerConfig, toolName: string, args: R
         const res = await mcpRequest(requestUrl, "tools/call", {
             name: toolName,
             arguments: args,
-        }, getMcpSessionHeaders(server), false, useSse, signal, server.directFetch);
+        }, getMcpSessionHeaders(server), false, useSse, signal, server.directFetch, server.requestTimeoutMs);
 
         // Session expired — retry once
         if (res.error?.code === 401 || res.error?.code === 404) {
@@ -5447,7 +5408,7 @@ async function executeMcpTool(server: McpServerConfig, toolName: string, args: R
             const retry = await mcpRequest(server.url, "tools/call", {
                 name: toolName,
                 arguments: args,
-            }, getMcpSessionHeaders(server), false, useSse, signal, server.directFetch);
+            }, getMcpSessionHeaders(server), false, useSse, signal, server.directFetch, server.requestTimeoutMs);
 
             if (retry.error) {
                 return { name: toolName, success: false, error: retry.error.message };
@@ -5515,7 +5476,7 @@ export async function discoverMcpTools(serverUrl: string, server?: McpServerConf
     const headers = server ? getMcpSessionHeaders(server) : { "MCP-Protocol-Version": MCP_PROTOCOL_VERSION };
 
     const useSse = isSseUrl(serverUrl);
-    const res = await mcpRequest(serverUrl, "tools/list", {}, headers, false, useSse, undefined, server?.directFetch);
+    const res = await mcpRequest(serverUrl, "tools/list", {}, headers, false, useSse, undefined, server?.directFetch, server?.requestTimeoutMs);
 
     if (res.error) throw new Error(res.error.message);
 

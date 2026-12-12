@@ -448,6 +448,8 @@ export type McpServerConfig = {
     enabled: boolean;
     /** 直连模式：浏览器直接请求（本机/内网 MCP 用），不走服务端代理 */
     directFetch?: boolean;
+    /** 单次工具请求截止时间，默认 180 秒；直连上限 600 秒，中转上限 285 秒。 */
+    requestTimeoutMs?: number;
     headers?: Record<string, string>;
     discoveredTools?: McpDiscoveredTool[];
     // Session state (runtime, not persisted across page refresh)

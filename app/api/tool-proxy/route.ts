@@ -1,7 +1,10 @@
+import { readMcpResponseText } from "@/lib/mcp-direct-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from "undici";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
+// Leave time to serialize an error before the platform terminates the function.
+const MAX_PROXY_TIMEOUT_MS = 285_000;
 
 function getProxyDispatcher(): Dispatcher | undefined {
     const proxyUrl = process.env.https_proxy || process.env.HTTPS_PROXY
@@ -66,6 +69,7 @@ export async function POST(req: NextRequest) {
     let requestUrlForDebug = "";
     let fetchUrlForDebug = "";
     let proxyTimeout: ReturnType<typeof setTimeout> | undefined;
+    let proxyTimeoutMs = 120_000;
     try {
         const { url, method, headers, body, timeoutMs } = await req.json();
         requestUrlForDebug = typeof url === "string" ? url : "";
@@ -112,8 +116,8 @@ export async function POST(req: NextRequest) {
         fetchUrlForDebug = fetchUrl;
 
         const requestedTimeoutMs = Number(timeoutMs);
-        const proxyTimeoutMs = Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
-            ? Math.max(1000, Math.min(requestedTimeoutMs, 120_000))
+        proxyTimeoutMs = Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
+            ? Math.max(1000, Math.min(requestedTimeoutMs, MAX_PROXY_TIMEOUT_MS))
             : 120_000;
         const controller = new AbortController();
         // Keep the timeout active through response-body/SSE consumption, not just until headers arrive.
@@ -192,7 +196,8 @@ export async function POST(req: NextRequest) {
 
                 // Read SSE stream for the "message" event containing the JSON-RPC response
                 let sseBuffer = initialBuffer;
-                const sseTimeout = setTimeout(() => reader.cancel().catch(() => {}), 15_000);
+                // The shared controller covers handshake, POST and stream reading.
+                const sseTimeout = setTimeout(() => reader.cancel().catch(() => {}), proxyTimeoutMs);
                 try {
                     while (true) {
                         const { done, value } = await reader.read();
@@ -218,7 +223,9 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ error: `SSE 流未返回响应。缓冲: ${sseBuffer.slice(0, 300)}` }, { status: 504 });
             } catch (sseErr) {
                 const msg = sseErr instanceof Error ? sseErr.message : String(sseErr);
-                return NextResponse.json({ error: `SSE 请求异常: ${msg}` }, { status: 502 });
+                return NextResponse.json({ error: controller.signal.aborted
+                    ? `MCP 中转超时（${proxyTimeoutMs / 1000} 秒）。请改用浏览器直连；操作可能已执行，请先核对结果。`
+                    : `SSE 请求异常: ${msg}` }, { status: controller.signal.aborted ? 504 : 502 });
             }
         }
 
@@ -236,17 +243,25 @@ export async function POST(req: NextRequest) {
             }, { status: res.status, headers: responseHeaders });
         }
 
-        const responseText = await res.text();
+        // Streamable HTTP may leave SSE open after returning the result.
+        let rpcBody: Record<string, unknown> | undefined;
+        try {
+            const parsed = typeof body === "string" ? JSON.parse(body) : body;
+            if (parsed?.jsonrpc === "2.0") rpcBody = parsed;
+        } catch { /* Generic proxy bodies need no JSON-RPC handling. */ }
+        const responseText = rpcBody && ct.includes("text/event-stream")
+            ? await readMcpResponseText(res, rpcBody)
+            : await res.text();
 
         return new NextResponse(responseText, {
             status: res.status,
             headers: {
-                "Content-Type": res.headers.get("Content-Type") || "application/json",
+                "Content-Type": rpcBody && ct.includes("text/event-stream") ? "application/json" : (res.headers.get("Content-Type") || "application/json"),
                 ...responseHeaders,
             },
         });
     } catch (err) {
-        const payload = buildProxyErrorPayload(err, fetchUrlForDebug || requestUrlForDebug);
+        const payload = buildProxyErrorPayload(err, fetchUrlForDebug || requestUrlForDebug, proxyTimeoutMs);
         const status = payload.error.includes("超时") ? 504 : 502;
         return NextResponse.json(payload, { status });
     } finally {
@@ -254,7 +269,7 @@ export async function POST(req: NextRequest) {
     }
 }
 
-function buildProxyErrorPayload(err: unknown, rawUrl: string): ProxyErrorPayload {
+function buildProxyErrorPayload(err: unknown, rawUrl: string, timeoutMs: number): ProxyErrorPayload {
     const errorName = err instanceof Error ? err.name : undefined;
     const message = err instanceof Error ? err.message : String(err);
     const cause = extractCauseText(err);
@@ -264,7 +279,7 @@ function buildProxyErrorPayload(err: unknown, rawUrl: string): ProxyErrorPayload
 
     let error = `工具代理请求失败：${cause || message}`;
     if (combined.includes("abort")) {
-        error = "工具代理请求超时（120秒）";
+        error = `工具代理请求超时（${timeoutMs / 1000} 秒）。慢操作可改用 MCP 浏览器直连；操作可能已执行，请先核对结果。`;
     } else if (combined.includes("eai_again") || combined.includes("enotfound") || combined.includes("getaddrinfo")) {
         error = `DNS 解析失败${hostname ? `（${hostname}）` : ""}：${cause || message}`;
     } else if (combined.includes("etimedout")) {
