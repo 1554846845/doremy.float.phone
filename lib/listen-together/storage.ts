@@ -1,0 +1,110 @@
+import Dexie, { type Table } from "dexie";
+import { loadActiveAccountId } from "../account-client";
+import { scopeKey, splitListenInterval, type ListenScope, type ListenNote, type MusicTrack } from "./types";
+
+export type KugouSettings = { baseUrl: string; characterId: string; together: boolean; noteApiId: string; audioMode: "off" | "gemini" | "openai" };
+export type Credential = { id: string; accountId: string; owner: string; baseUrl: string; userid: string; token: string; cookie: string; revision: string; nickname: string };
+export type PlaylistItem = { id: string; scope: string; track: MusicTrack; remark: string; playlistName: string; favorite: boolean; remote: "pending" | "synced"; at: number };
+export type Stats = { id: string; scope: string; day: string; ms: number; plays: number; loops: number; title?: string };
+class ListenDatabase extends Dexie {
+  settings!: Table<{ id: string; value: KugouSettings }, string>;
+  credentials!: Table<Credential, string>;
+  notes!: Table<ListenNote, string>;
+  playlist!: Table<PlaylistItem, string>;
+  stats!: Table<Stats, string>;
+  leases!: Table<{ id: string; owner: string; until: number }, string>;
+  markers!: Table<{ id: string; at: number }, string>;
+  recommendations!: Table<{ id: string; tracks: MusicTrack[]; at: number }, string>;
+  picks!: Table<{ id: string; track: MusicTrack; at: number }, string>;
+  constructor() {
+    // Intentionally separate from chat, game and long-term memory databases.
+    super("AiPhoneListenTogetherDB");
+    this.version(1).stores({ settings: "id", credentials: "id", notes: "id,scope", playlist: "id,scope", stats: "id,scope", leases: "id", markers: "id,at", recommendations: "id", picks: "id" });
+  }
+}
+export const listenDb = new ListenDatabase();
+export const DEFAULT_LISTEN_SETTINGS: KugouSettings = { baseUrl: "", characterId: "", together: false, noteApiId: "", audioMode: "off" };
+export const LISTEN_UPDATED = "listen-together-updated";
+export function listenChanged(): void { if (typeof window !== "undefined") window.dispatchEvent(new Event(LISTEN_UPDATED)); }
+export function assertAccount(account: string): void {
+  if (!account || loadActiveAccountId() !== account) throw new Error("账号已切换，本次音乐操作已取消");
+  if (typeof localStorage !== "undefined") {
+    const signal = localStorage.getItem("ai_phone_active_account_signal");
+    if (signal !== null && signal !== account) throw new Error("其他窗口已切换账号");
+  }
+}
+export async function loadListenSettings(account: string): Promise<KugouSettings> {
+  assertAccount(account);
+  const row = await listenDb.settings.get(account); assertAccount(account);
+  return { ...DEFAULT_LISTEN_SETTINGS, ...row?.value };
+}
+export async function saveListenSettings(account: string, value: KugouSettings): Promise<void> {
+  assertAccount(account);
+  if (value.baseUrl) {
+    const url = new URL(value.baseUrl);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("请填写不带账号、查询参数的 HTTP(S) API 地址");
+    value = { ...value, baseUrl: url.href.replace(/\/+$/, "") };
+  }
+  await listenDb.settings.put({ id: account, value }); listenChanged();
+}
+export function credentialKey(account: string, owner: string): string { return JSON.stringify([account, owner]); }
+export function validateCredential(value: Credential, account = value.accountId, owner = value.owner): void {
+  const cookie = Object.fromEntries(value.cookie.split(";").map(part => { const i = part.indexOf("="); return i < 0 ? [part.trim(), ""] : [part.slice(0, i).trim(), part.slice(i + 1).trim()]; }));
+  if (value.accountId !== account || value.owner !== owner || value.id !== credentialKey(account, owner)
+    || !(owner === "user" || /^character:.+/.test(owner)) || !value.userid || !value.token || !value.revision
+    || /[;\r\n]/.test(value.userid + value.token) || cookie.userid !== value.userid || cookie.token !== value.token) throw new Error("酷狗凭据身份校验失败，请重新登录该身份");
+}
+export async function saveCredential(value: Credential): Promise<void> {
+  assertAccount(value.accountId);
+  validateCredential(value);
+  await listenDb.transaction("rw", listenDb.credentials, async () => {
+    const all = await listenDb.credentials.toArray();
+    if (all.some(c => c.accountId === value.accountId && c.id !== value.id && c.userid === value.userid && c.baseUrl === value.baseUrl)) throw new Error("该酷狗账号已绑定其他身份，请使用不同账号，避免串号");
+    assertAccount(value.accountId); await listenDb.credentials.put(value);
+  });
+  listenChanged();
+}
+// IDB compare-and-set mutex works in WebViews without Web Locks. Expiring leases are fenced.
+export async function claimLease(id: string, owner: string, ttl: number): Promise<boolean> {
+  return listenDb.transaction("rw", listenDb.leases, async () => {
+    const row = await listenDb.leases.get(id);
+    if (row && row.owner !== owner && row.until > Date.now()) return false;
+    await listenDb.leases.put({ id, owner, until: Date.now() + ttl }); return true;
+  });
+}
+export async function releaseLease(id: string, owner: string): Promise<void> {
+  await listenDb.transaction("rw", listenDb.leases, async () => { if ((await listenDb.leases.get(id))?.owner === owner) await listenDb.leases.delete(id); });
+}
+export async function withListenLock<T>(id: string, fn: (guard: () => Promise<void>) => Promise<T>): Promise<T> {
+  const owner = crypto.randomUUID();
+  if (!await claimLease(id, owner, 240000)) throw new Error("音乐任务正在处理中，请稍后重试");
+  let lost = false;
+  const guard = async () => {
+    const row = await listenDb.leases.get(id);
+    if (lost || row?.owner !== owner || row.until <= Date.now()) { lost = true; throw new Error("音乐任务互斥锁已失效，本次操作已停止"); }
+  };
+  const timer = setInterval(() => { void guard().then(() => claimLease(id, owner, 240000)).then(ok => { if (!ok) lost = true; }).catch(() => { lost = true; }); }, 60000);
+  try { return await fn(guard); } finally { clearInterval(timer); await releaseLease(id, owner); }
+}
+export async function listNotes(scope: ListenScope): Promise<ListenNote[]> { assertAccount(scope.accountId); const rows = await listenDb.notes.where("scope").equals(scopeKey(scope)).toArray(); assertAccount(scope.accountId); return rows; }
+export async function listCharacterMusic(scope: ListenScope): Promise<PlaylistItem[]> { assertAccount(scope.accountId); const rows = await listenDb.playlist.where("scope").equals(scopeKey(scope)).reverse().sortBy("at"); assertAccount(scope.accountId); return rows; }
+export async function loadListenStats(scope: ListenScope): Promise<Stats[]> { assertAccount(scope.accountId); const rows = await listenDb.stats.where("scope").equals(scopeKey(scope)).toArray(); assertAccount(scope.accountId); return rows; }
+export async function recordListenTick(input: { scope: ListenScope; track: MusicTrack; owner: string; tick: string; start: number; end: number; play: boolean; loop: boolean }): Promise<void> {
+  const key = scopeKey(input.scope);
+  await listenDb.transaction("rw", [listenDb.stats, listenDb.markers, listenDb.leases], async () => {
+    assertAccount(input.scope.accountId);
+    const lease = await listenDb.leases.get(`player:${input.scope.accountId}`);
+    if (lease?.owner !== input.owner || lease.until <= Date.now() || await listenDb.markers.get(input.tick)) return;
+    const ms = Math.min(10000, Math.max(0, input.end - input.start));
+    const add = async (day: string, amount: number, count = false) => {
+      const id = JSON.stringify([key, day]);
+      const row = await listenDb.stats.get(id) || { id, scope: key, day, ms: 0, plays: 0, loops: 0 };
+      row.ms += amount; if (count) { row.plays += Number(input.play); row.loops += Number(input.loop); row.title = input.track.title; }
+      await listenDb.stats.put(row);
+    };
+    for (const part of splitListenInterval(input.end - ms, input.end)) await add(part.day, part.ms);
+    await add("total", ms); await add(`track:${input.track.id}`, ms, true);
+    await listenDb.markers.put({ id: input.tick, at: Date.now() });
+    await listenDb.markers.where("at").below(Date.now() - 86400000).delete();
+  });
+}

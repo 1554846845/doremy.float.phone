@@ -1,7 +1,10 @@
+import type { MusicTrack } from "./music-storage";
 import { jsonrepair } from "jsonrepair";
 import type { DiaryEntryBlock, DiaryEntryTodoItem } from "./diary-entry-types";
 
 export type ParsedDiaryEntry = {
+  music?: MusicTrack;
+  musicTrackId?: string;
   title: string;
   dateLabel: string;
   mood: string;
@@ -157,6 +160,7 @@ export function parseDiaryEntryContent(content: string): ParsedDiaryEntry {
   }).filter(Boolean).join("\n\n");
 
   return {
+    musicTrackId: typeof record.musicTrackId === "string" ? record.musicTrackId.slice(0, 120) : undefined,
     title: cleanText(record.title ?? record.heading, 80) || combinedBody.slice(0, 20) || "未命名日记",
     dateLabel: cleanText(record.dateLabel ?? record.date ?? record.date_label, 40),
     mood: cleanText(record.mood, 60),

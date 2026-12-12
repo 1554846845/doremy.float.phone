@@ -1,4 +1,5 @@
 "use client";
+import { getMusicControlBridge } from "@/lib/music-control-bridge";
 
 import { useState, useEffect, useCallback, useRef, useMemo, memo, type ComponentPropsWithoutRef, type HTMLAttributes } from "react";
 import { findCustomStickerByName, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
@@ -93,7 +94,7 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
+const MessageBubbleBody = memo(function MessageBubbleBody({ msg, onUpdate, charName, userName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, onMeetingInviteAction, displayContent, defaultTranslationExpanded = false }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
@@ -177,6 +178,10 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.displayContent !== next.displayContent) return false;
     if (prev.defaultTranslationExpanded !== next.defaultTranslationExpanded) return false;
     return true;
+});
+
+export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
+    return <><MessageBubbleBody {...props} />{props.msg.listenMusic && <small className="listen-chat-tag">♪ {props.msg.listenMusic.title}</small>}</>;
 });
 
 function MeetingInviteBubble({
@@ -2542,7 +2547,7 @@ function MusicShareBubble({ msg, onPlay }: { msg: ChatMessage; onPlay?: (title: 
         <div
             className="chat-music-share-card"
             style={{ cursor: "pointer" }}
-            onClick={(e) => { e.stopPropagation(); onPlay?.(title, artist || undefined); }}
+            onClick={(e) => { e.stopPropagation(); if (msg.mediaData?.musicKugouTrack) { void getMusicControlBridge()?.playTrack(msg.mediaData.musicKugouTrack); } else onPlay?.(title, artist || undefined); }}
         >
             <div className="chat-music-share-body">
                 <div className="chat-music-share-cover">

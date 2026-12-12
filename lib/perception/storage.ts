@@ -4,6 +4,7 @@
 // 与其余模块一致走 kv-db（IndexedDB），不落服务端——感知数据只留在本机。
 
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "../kv-db";
+import { notifyHeartbeatEvent } from "../heartbeat/events";
 import {
   PERCEPTION_DEFAULTS,
   PERCEPTION_LIMITS,
@@ -124,6 +125,9 @@ export function appendPerceptionLog(entry: PerceptionLogEntry): void {
   list.unshift(entry);
   if (list.length > LOG_LIMIT) list.length = LOG_LIMIT;
   kvSet(LOG_KEY, JSON.stringify(list));
+  if (!entry.skipped) {
+    try { notifyHeartbeatEvent({ id: `perception:${entry.id}`, kind: "perception", shared: true, reason: `手机感知提醒：${entry.type} ${entry.payload.slice(0, 180)}` }); } catch { /* Optional awareness only. */ }
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("perception-log-changed"));
   }

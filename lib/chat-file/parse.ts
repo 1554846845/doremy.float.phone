@@ -45,7 +45,7 @@ export function sanitizeChatFileName(rawName: string, declaredFormat?: string): 
     name = name.replace(FORBIDDEN_NAME_CHARS, "");
     name = name.replace(/^\.+/, "").replace(/\s+/g, " ").trim();
 
-    let ext = normalizeChatFileExt(extensionOf(name) || declaredFormat || "txt");
+    const ext = normalizeChatFileExt(extensionOf(name) || declaredFormat || "txt");
     let base = name;
     if (extensionOf(name)) {
         base = name.slice(0, name.lastIndexOf("."));

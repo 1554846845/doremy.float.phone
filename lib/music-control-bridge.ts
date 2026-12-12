@@ -19,6 +19,7 @@ export type MusicControlBridge = {
     pause: () => void;
     resume: () => void;
     stop: () => void;
+    seek: (seconds: number) => void;
     next: () => void;
     prev: () => void;
     setPlayMode: (mode: PlayMode) => void;

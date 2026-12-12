@@ -1,3 +1,4 @@
+import { LISTEN_CAPABILITY_ID, LISTEN_TOOLS, LISTEN_GUIDE } from "./listen-together/definitions";
 import type { InternalCapabilityConfig } from "./settings-types";
 import { isAgentComputerConfigured, isContainerComputer } from "./agent-computer";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
@@ -40,6 +41,7 @@ export const MEMO_CAPABILITY_ID = "memo_archive";
  * **新增内置工具时，记得把名字加到这里。**
  */
 export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
+    ...LISTEN_TOOLS.map(tool => tool.name),
     "在桌面留句话",
     "请求看屏幕",
     "查看手机状态",
@@ -1540,6 +1542,7 @@ const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
 ].join("\n");
 
 const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
+    { id: LISTEN_CAPABILITY_ID, name: "一起听酷狗音乐", description: "双账号隔离的点歌、播控、角色收藏与主动分享；独立听歌笔记。", enabled: false, mode: "auto", createdAt: 0, updatedAt: 0 },
     {
         id: REALITY_BRIDGE_CAPABILITY_ID,
         name: "现实桥",
@@ -1829,6 +1832,9 @@ export function getInternalCapabilityToolDefinition(capability: InternalCapabili
     }
     if (capability.id === PHOTO_WALL_CAPABILITY_ID) {
         return { name: capability.name, description: capability.description, parameterSchema: "{}", usageGuide: PHOTO_WALL_USAGE_GUIDE };
+    }
+    if (capability.id === LISTEN_CAPABILITY_ID) {
+        return { name: capability.name, description: capability.description, parameterSchema: "{}", usageGuide: LISTEN_GUIDE };
     }
     if (capability.id === MUSIC_CONTROL_CAPABILITY_ID) {
         return {
@@ -2323,6 +2329,7 @@ export function getInternalCapabilitySubToolDefinition(
     if (capability.id === PHOTO_WALL_CAPABILITY_ID) {
         return PHOTO_WALL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
+    if (capability.id === LISTEN_CAPABILITY_ID) return LISTEN_TOOLS.find(tool => tool.name === name) ?? null;
     if (capability.id === MUSIC_CONTROL_CAPABILITY_ID) {
         return MUSIC_CONTROL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -2365,6 +2372,7 @@ export function getInternalCapabilitySubToolDefinitions(
     if (capability.id === PHOTO_WALL_CAPABILITY_ID) {
         return PHOTO_WALL_SUBTOOLS;
     }
+    if (capability.id === LISTEN_CAPABILITY_ID) return LISTEN_TOOLS;
     if (capability.id === MUSIC_CONTROL_CAPABILITY_ID) {
         return MUSIC_CONTROL_SUBTOOLS;
     }

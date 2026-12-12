@@ -1,3 +1,5 @@
+import { getListenSnapshot, rememberListenWords } from "./listen-together/runtime";
+import type { MusicTrack } from "./music-storage";
 // lib/chat-storage.ts
 
 import {
@@ -134,6 +136,7 @@ export type ChatMessage = {
     status: ChatMessageStatus;
     createdAt: string; // ISO date
     order?: number; // Stable per-session display order
+    listenMusic?: { title: string; trackId: string; seconds: number };
     responseBatchId?: string; // Assistant raw-response batch id
     rawResponseText?: string; // Assistant raw response before parsing/splitting
     responseRoundId?: string; // Group-chat whole-round id shared across all bubbles in one assistant turn
@@ -242,6 +245,7 @@ export type ChatMessage = {
         blacklistEvent?: "block" | "unblock"; // 仿真拉黑系统事件类型（私聊：用户拉黑/解除拉黑角色）
         blacklistCharacterName?: string; // 拉黑事件发生时的角色名（用于事件详情与上下文）
         blacklistUserName?: string;      // 拉黑事件发生时的用户名（用于事件详情与上下文）
+        musicKugouTrack?: MusicTrack;
         musicTitle?: string;      // 音乐标题
         musicArtist?: string;     // 音乐歌手
         xiaohongshuAuthor?: string;       // 小红书分享作者
@@ -1642,6 +1646,17 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         order: getNextMessageOrder(msg.sessionId),
         status: msg.status || "sent"
     };
+
+    // Music metadata is captured once; main message text and memory pipelines stay untouched.
+    try {
+        const session = _sessionsCache.find(s => s.id === msg.sessionId);
+        const characterId = session && !session.isGroup ? resolveSessionCharacterId(session) : "";
+        const listening = characterId ? getListenSnapshot(characterId) : null;
+        if ((newMsg.role === "user" || newMsg.role === "assistant") && listening?.playing && listening.track) {
+            newMsg.listenMusic = { title: listening.track.title, trackId: listening.track.id, seconds: listening.seconds };
+            if (newMsg.role === "assistant") rememberListenWords(characterId!, newMsg.content);
+        }
+    } catch { /* Music state must never block chat persistence. */ }
 
     // 来源推断：旧调用方没传 channel 时按 origin/session 兜底，保证每条消息都能追溯。
     if (!newMsg.channel) {

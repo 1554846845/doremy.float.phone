@@ -1,3 +1,4 @@
+import type { MusicTrack } from "./music-storage";
 export type DiaryEntryTrigger = "manual" | "timer";
 
 export type DiaryEntryTodoItem = {
@@ -24,6 +25,7 @@ export type DiaryEntryRevision = {
 };
 
 export type DiaryEntry = {
+  music?: MusicTrack;
   id: string;
   characterId: string;
   characterName: string;
@@ -44,6 +46,7 @@ export type DiaryEntry = {
 };
 
 export type DiaryEntryInput = {
+  music?: MusicTrack;
   characterId: string;
   characterName: string;
   title: string;

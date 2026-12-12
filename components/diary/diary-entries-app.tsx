@@ -1,4 +1,5 @@
 "use client";
+import { getMusicControlBridge } from "@/lib/music-control-bridge";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { Bot, ChevronLeft, Clock3, Download, Heart, NotebookPen, Pencil, RotateCcw, Search, SlidersHorizontal, Trash2, WandSparkles, X } from "lucide-react";
@@ -372,6 +373,7 @@ export function DiaryEntriesApp({ onBack, onNotice }: DiaryEntriesAppProps) {
             tags: result.draft.tags,
             body: result.draft.body,
             blocks: result.draft.blocks,
+            music: result.draft.music,
             trigger,
           }));
         } catch {
@@ -1282,6 +1284,7 @@ function DiaryEntryDetail({
             <div>
               <span>日记详情 · {entry.dateLabel || formatEntryTime(entry.createdAt)}</span>
               <h2>{entry.title}</h2>
+              {entry.music && <button type="button" onClick={() => void getMusicControlBridge()?.playTrack(entry.music!)}>♪ 日记配乐 · {entry.music.title}</button>}
               {entry.weather ? <small className="diary-entry-detail-weather">{entry.weather}</small> : null}
             </div>
             <div className="diary-entry-detail-top">

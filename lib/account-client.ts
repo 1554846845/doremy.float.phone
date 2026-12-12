@@ -12,6 +12,11 @@ export function saveActiveAccountId(accountId: string): void {
     if (accountId) kvSet(ACTIVE_ACCOUNT_ID_KEY, accountId);
     else kvRemove(ACTIVE_ACCOUNT_ID_KEY);
   } catch { /* 写不进去只会让按账号隔离的缓存失效，不影响主流程 */ }
+  // Background jobs must stop immediately when another tab changes accounts.
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("active-account-changed"));
+    try { localStorage.setItem("ai_phone_active_account_signal", accountId); } catch { /* Optional cross-tab signal. */ }
+  }
 }
 
 /** 读不到就返回空串——调用方一律按「与缓存不匹配」处理，宁可多取一次也不复用。 */

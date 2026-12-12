@@ -1,4 +1,6 @@
 "use client";
+import { LISTEN_QUOTE_EVENT } from "@/lib/listen-together/quote";
+import { loadActiveAccountId } from "@/lib/account-client";
 
 import { memo, useState, useEffect, useRef } from "react";
 import { ChatMessageList } from "./chat-message-list";
@@ -24,12 +26,13 @@ type TabKey = "messages" | "contacts" | "feeds" | "me";
 export type PhoneChatAppProps = {
     onClose: () => void;
     initialSessionId?: string | null;
+    listenQuoteTarget?: boolean;
     onSessionChange?: (session: ChatSession | null) => void;
     sharePayload?: ChatSharePayload | null;
     onShareDone?: () => void;
 };
 
-export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSessionId, onSessionChange, sharePayload, onShareDone }: PhoneChatAppProps) {
+export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSessionId, listenQuoteTarget, onSessionChange, sharePayload, onShareDone }: PhoneChatAppProps) {
     const [activeTab, setActiveTab] = useState<TabKey>("messages");
     const [showHistorySearch, setShowHistorySearch] = useState(false);
     const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
@@ -57,6 +60,17 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
 
     // React to external session navigation (e.g., incoming call acceptance)
     // Only fires when initialSessionId CHANGES after mount (mount case handled by hydration above)
+    useEffect(() => {
+        if (!listenQuoteTarget) return;
+        const openQuoteSession = (event: Event) => {
+            const detail = (event as CustomEvent<{ accountId?: string; sessionId?: string }>).detail;
+            if (detail?.accountId !== loadActiveAccountId()) return;
+            const selected = loadChatSessions().find(s => s.id === detail.sessionId && !s.isGroup && !s.isBlacklisted);
+            if (selected) { setActiveMascot(false); setActiveSession(selected); setActiveTab("messages"); }
+        };
+        window.addEventListener(LISTEN_QUOTE_EVENT, openQuoteSession);
+        return () => window.removeEventListener(LISTEN_QUOTE_EVENT, openQuoteSession);
+    }, [listenQuoteTarget]);
     const prevInitSessionId = useRef(initialSessionId);
     useEffect(() => {
         if (initialSessionId === prevInitSessionId.current) return;

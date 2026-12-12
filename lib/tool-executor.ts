@@ -1,3 +1,5 @@
+import { getListenSnapshot } from "./listen-together/runtime";
+import { isListenTool, executeListenTool } from "./listen-together/tools";
 import type {
     CompositeToolConfig,
     CompositeToolPackageConfig,
@@ -1002,6 +1004,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isAppLockToolName(call.name)) return executeAppLockTool(call, context);
     if (isNoteWallToolName(call.name)) return executeNoteWallTool(call, context);
     if (isPhotoWallToolName(call.name)) return executePhotoWallTool(call, context);
+    if (isListenTool(call.name)) return executeListenTool(call, context);
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
@@ -3052,6 +3055,10 @@ async function executeMusicControlTool(call: ToolCall, context?: ToolExecutionCo
         };
     }
 
+    const together = getListenSnapshot();
+    if (together?.track?.kugou && together.scope.characterId !== context?.characterId) {
+        return { name: call.name, success: false, error: "当前其他角色正在一起听，本角色不能读取或控制该会话", continueConversation: true, persistToHistory: false };
+    }
     try {
         switch (call.name) {
             case "查看音乐状态":

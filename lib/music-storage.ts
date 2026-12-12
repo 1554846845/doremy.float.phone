@@ -13,6 +13,8 @@ export type MusicTrack = {
     liked: boolean;
     addedAt: string;         // ISO timestamp
     lastPlayedAt?: string;   // ISO timestamp
+    kugou?: { hash: string; albumId?: string; audioId?: string };
+    listenScope?: { accountId: string; characterId: string };
 };
 
 // ── IndexedDB Setup ──

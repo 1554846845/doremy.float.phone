@@ -1,4 +1,5 @@
 "use client";
+import { useListenWidget } from "@/lib/listen-together/widget";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -1153,7 +1154,8 @@ function MusicWidget({
   onConfigChange?: (widgetId: string, config: Record<string, unknown>) => void;
 }) {
   const player = useMusicPlayerOptional();
-  const track = player?.currentTrack;
+  const companion = useListenWidget();
+  const track = player?.isPlaying ? player.currentTrack : companion.track || player?.currentTrack;
   const isPlaying = player?.isPlaying ?? false;
   const currentTime = player?.currentTime ?? 0;
   const duration = player?.duration ?? 0;
@@ -1205,7 +1207,8 @@ function MusicWidget({
         </div>
         <div className="wg-music-info">
           <span className="wg-music-title" onClick={!track ? handlePlaceholderClick : undefined}>{track?.title ?? placeholderTitle}</span>
-          <span className="wg-music-artist" onClick={!track ? handlePlaceholderClick : undefined}>{track?.artist ?? placeholderArtist}</span>
+          <span className="wg-music-artist" onClick={!track ? handlePlaceholderClick : undefined}>{companion.lyric || track?.artist || placeholderArtist}</span>
+          {companion.active && <small className="wg-listen-words">一起听 · {companion.words || "和你听同一首歌"}</small>}
           <div className="wg-music-progress">
             <div className="wg-music-bar">
               <div className="wg-music-bar-fill" style={{ width: `${progress}%` }} />

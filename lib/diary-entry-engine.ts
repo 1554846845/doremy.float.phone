@@ -1,3 +1,5 @@
+import { loadActiveAccountId } from "./account-client";
+import { listCharacterMusic, assertAccount } from "./listen-together/storage";
 import { loadCharacters } from "./character-storage";
 import type { Character } from "./character-types";
 import { previewMessagesForApi, sendLLMRequest, ChatEngineError } from "./chat-engine";
@@ -90,7 +92,10 @@ export async function generateDiaryEntryForCharacter(
   // in the diary app's "generating" indicator, even across app re-entry.
   beginDiaryGeneration(characterId);
   try {
+    const account = loadActiveAccountId();
+    const ownSongs = account ? await listCharacterMusic({ accountId: account, characterId }).catch(() => []) : [];
     const resolved = await resolveDiaryEntryGeneration(characterId, entries);
+    if (ownSongs.length) resolved.messages.push({ role: "system", content: `你可以从自己独立的酷狗收藏中自选一首作为这篇日记配乐，也可不选。在日记JSON额外输出musicTrackId，必须为以下真实ID之一，不输出收藏备注或听歌笔记正文：${JSON.stringify(ownSongs.slice(0,30).map(row => ({ id: row.track.id, title: row.track.title, artist: row.track.artist })))}` });
     const raw = await sendLLMRequest(
       resolved.apiConfig,
       resolved.preset,
@@ -99,7 +104,11 @@ export async function generateDiaryEntryForCharacter(
       { characterName: `日记:${resolved.character.name}`, userName: resolved.userName },
       { appId: "diary", appTags: ["diary", "entries"] },
     );
-    return parseDiaryEntryContent(raw);
+    if (account) assertAccount(account);
+    const parsed = parseDiaryEntryContent(raw);
+    const selected = ownSongs.slice(0,30).find(row => row.track.id === parsed.musicTrackId)?.track;
+    if (selected) parsed.music = { id: selected.id, title: selected.title, artist: selected.artist, duration: selected.duration, kugou: selected.kugou, listenScope: selected.listenScope, liked: false, addedAt: selected.addedAt };
+    return parsed;
   } finally {
     endDiaryGeneration(characterId);
   }

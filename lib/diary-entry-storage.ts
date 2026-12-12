@@ -1,3 +1,4 @@
+import type { MusicTrack } from "./music-storage";
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "./kv-db";
 import { appendLifeTimelineEntry, loadVirtualLifeState, saveVirtualLifeState } from "./life/life-storage";
 import {
@@ -211,6 +212,7 @@ export function normalizeDiaryEntry(raw: unknown): DiaryEntry | null {
     tags: normalizeTags(record.tags ?? record.labels),
     body: body || blocks.map(block => block.type === "paragraph" || block.type === "quote" ? block.text : "").filter(Boolean).join("\n\n"),
     blocks,
+    music: record.music && typeof record.music === "object" && typeof (record.music as MusicTrack).title === "string" && (record.music as MusicTrack).listenScope?.characterId === characterId ? record.music as MusicTrack : undefined,
     trigger: normalizeTrigger(record.trigger),
     createdAt,
     updatedAt: typeof record.updatedAt === "string"
@@ -263,6 +265,7 @@ export function createDiaryEntry(input: DiaryEntryInput): DiaryEntry {
     tags: normalizeTags(input.tags),
     body,
     blocks: normalizeBlocks(input.blocks, body),
+    music: input.music,
     trigger: input.trigger ?? "manual",
     createdAt: now,
     updatedAt: now,

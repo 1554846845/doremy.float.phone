@@ -6,6 +6,7 @@ import { updateStatusBarTone } from "@/lib/bg-tone";
 import { loadDeviceCompatibilitySettings } from "@/lib/device-compatibility";
 import { startDiaryEntryTimerService, stopDiaryEntryTimerService } from "@/lib/diary-entry-timer-service";
 import { startFollowUpService, stopFollowUpService } from "@/lib/follow-up-service";
+import { startHeartbeatService } from "@/lib/heartbeat/service";
 import { startJointFundScheduler } from "@/lib/economy/joint-fund-scheduler";
 import { startCharacterIncomeScheduler } from "@/lib/economy/character-income";
 import { installLifeScheduleProactiveScheduler } from "@/lib/life/life-proactive-scheduler";
@@ -2125,6 +2126,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     let cleanupLifeScheduleScheduler: (() => void) | null = null;
     let cleanupJointFundScheduler: (() => void) | null = null;
     let cleanupCharacterIncomeScheduler: (() => void) | null = null;
+    let cleanupHeartbeat: (() => void) | null = null;
 
     void (async () => {
       try {
@@ -2160,6 +2162,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
       if (cancelled) return;
       startFollowUpService();
+      cleanupHeartbeat = startHeartbeatService();
       startMomentsService();
       const stopLifeScheduleScheduler = installLifeScheduleProactiveScheduler();
       cleanupLifeScheduleScheduler = stopLifeScheduleScheduler;
@@ -2181,6 +2184,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return () => {
       cancelled = true;
       cleanupWeixinCloudRealtimeSync?.();
+      cleanupHeartbeat?.();
       if (servicesStarted) {
         stopFollowUpService();
         stopMomentsService();
@@ -2638,6 +2642,13 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
   function activateCustomApp(appId: string, launchContext: Record<string, unknown> = {}): void {
     const iconId = toCustomAppIconId(appId);
+    const app = getFreshInstalledCustomApp(appId);
+    if (app && app.manifest?.id === "terraria.channel") {
+      const launchState = { appId, context: launchContext, returnTo: customAppReturnTargetFromLaunchContext(launchContext) };
+      setBackgroundCustomApps(prev => prev.some(entry => entry.app.id === app.id)
+        ? prev
+        : [...prev, { app, iconId, launchState }]);
+    }
     activeAppRef.current = iconId;
     setCustomAppLaunchContext({
       appId,
@@ -2833,7 +2844,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       const detail = (event as CustomEvent<{ appId?: string; count?: number }>).detail;
       if (!detail?.appId || Number(detail.count) > 0) return;
       // 生图完成：隐藏的后台 APP 可以卸载了；如果用户已经重新打开它，保留到用户自己关闭。
-      setBackgroundCustomApps(prev => prev.filter(entry => entry.app.id !== detail.appId || activeAppRef.current === entry.iconId));
+      setBackgroundCustomApps(prev => prev.filter(entry => entry.app.manifest?.id === "terraria.channel" || entry.app.id !== detail.appId || activeAppRef.current === entry.iconId));
     };
     window.addEventListener(CUSTOM_APP_IMAGE_JOB_EVENT, handler);
     return () => window.removeEventListener(CUSTOM_APP_IMAGE_JOB_EVENT, handler);
@@ -2897,6 +2908,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
   // Mini chat window state
   const [showMiniChat, setShowMiniChat] = useState(false);
+  const [miniListenSessionId, setMiniListenSessionId] = useState<string | null>(null);
   const [miniSharePayload, setMiniSharePayload] = useState<ChatSharePayload | null>(null);
   const miniSessionRef = useRef<ChatSession | null>(null);
   const handleMiniChatClose = useCallback(() => {
@@ -2918,6 +2930,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
+      if (typeof detail?.listenSessionId === "string") setMiniListenSessionId(detail.listenSessionId);
       if (detail?.share) setMiniSharePayload(detail.share);
       else setMiniSharePayload(null);
       setShowMiniChat(true);
@@ -4468,7 +4481,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     const launchState = customAppLaunchContext?.appId === app.id ? customAppLaunchContext : null;
     const iconId = activeApp;
     // 生图还在跑时不要卸载 iframe：隐藏起来继续等结果，focused float 仍在前台。
-    if (iconId && getCustomAppActiveImageJobs(app.id) > 0) {
+    if (iconId && (app.manifest?.id === "terraria.channel" || getCustomAppActiveImageJobs(app.id) > 0)) {
       setBackgroundCustomApps(prev => {
         const entry: BackgroundCustomApp = { app, iconId, launchState };
         return prev.some(item => item.app.id === app.id)
@@ -5259,6 +5272,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
               >
                 <PhoneChatApp
                   onClose={handleMiniChatClose}
+                  initialSessionId={miniListenSessionId}
+                  listenQuoteTarget
                   onSessionChange={handleMiniChatSessionChange}
                   sharePayload={miniSharePayload}
                   onShareDone={handleMiniShareDone}

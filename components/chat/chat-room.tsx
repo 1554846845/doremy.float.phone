@@ -1,4 +1,6 @@
 "use client";
+import { getListenSnapshot } from "@/lib/listen-together/runtime";
+import { LISTEN_QUOTE_EVENT, consumeListenQuote } from "@/lib/listen-together/quote";
 
 import { loadVirtualLifeState, saveVirtualLifeState } from "@/lib/life/life-storage";
 import { getActorClock, getCurrentActorSchedule, resolveActorLifeNow, settleActorTimelineToNow } from "@/lib/life/life-runtime";
@@ -1715,6 +1717,16 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         }
     };
 
+    useEffect(() => {
+        const insert = () => {
+            if (!chatTextInputRef.current) return;
+            const text = consumeListenQuote(session.id);
+            if (text) chatTextInputRef.current?.appendText(text + "\n", { focus: true });
+        };
+        insert(); window.addEventListener(LISTEN_QUOTE_EVENT, insert);
+        return () => window.removeEventListener(LISTEN_QUOTE_EVENT, insert);
+    }, [session.id, offlineMode]);
+
     // --- Music action queue: send music operations as system messages ---
     useEffect(() => {
         const flushCallback = (text: string) => {
@@ -2895,6 +2907,8 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
     // AI auto-play: search & play a song by title/artist when AI recommends music
     const autoPlayMusic = async (title: string, charName: string, artist?: string) => {
+        const together = getListenSnapshot();
+        if (together?.track?.kugou && together.scope.characterId !== resolveSessionCharacterId(session)) return;
         const musicBridge = getMusicControlBridge();
         if (!musicBridge) { console.warn("[AutoPlay] MusicPlayer not available"); return; }
         try {

@@ -4,6 +4,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 let storedRaw = null;
+const heartbeatEvents = [];
 const source = readFileSync(new URL("../lib/photo-wall-storage.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -13,12 +14,13 @@ vm.runInNewContext(compiled, {
   module: moduleBox,
   exports: moduleBox.exports,
   require: id => {
-    if (id === "@/lib/kv-db") return { kvGet: () => storedRaw, kvSet: () => undefined, registerKvMigration: () => undefined };
+    if (id === "@/lib/kv-db") return { kvGet: () => storedRaw, kvSet: (_key, value) => { storedRaw = value; }, registerKvMigration: () => undefined };
+    if (id === "./heartbeat/events") return { notifyHeartbeatEvent: event => heartbeatEvents.push(event) };
     throw new Error("unexpected require: " + id);
   },
   console, JSON, Set, Map, Array, String, Number, Boolean, RegExp, Date, Math,
 }, { filename: "photo-wall-storage.cjs" });
-const { normalizePhotoWallCreationRecords, loadPhotoWallState } = moduleBox.exports;
+const { normalizePhotoWallCreationRecords, loadPhotoWallState, savePhotoWallState } = moduleBox.exports;
 const doodle = { id: "d1", kind: "sticker", content: "♡", color: "#c2705a", width: 4, points: [{ x: 0.25, y: 0.4 }], createdAt: "2026-11-05T08:00:00.000Z" };
 const records = normalizePhotoWallCreationRecords([
   { id: "legacy", createdAt: "2026-11-04T08:00:00.000Z", authorType: "user", authorName: "我", narrative: "旧记录", photoIds: ["photo-1"], doodles: [doodle] },
@@ -40,4 +42,21 @@ const privacyState = loadPhotoWallState();
 assert.equal(privacyState.photos.find(photo => photo.id === "legacy-private").shareWithCharacters, true, "legacy photos without an opt-out must remain shared with characters by default");
 assert.equal(privacyState.photos.find(photo => photo.id === "explicit-private").shareWithCharacters, false);
 assert.equal(privacyState.photos.find(photo => photo.id === "explicit-shared").shareWithCharacters, true);
+const template = privacyState.photos.find(photo => photo.id === "explicit-shared");
+const next = { ...privacyState, photos: [...privacyState.photos,
+  { ...template, id: "new-private", shareWithCharacters: false },
+  { ...template, id: "new-shared", shareWithCharacters: true },
+  { ...template, id: "role-photo", ownerType: "character", ownerId: "char-a" },
+] };
+savePhotoWallState(next);
+assert.equal(heartbeatEvents.length, 1, "only newly shared user photos may wake roles");
+assert.equal(heartbeatEvents[0].id, "photo:new-shared");
+savePhotoWallState(next);
+assert.equal(heartbeatEvents.length, 1, "saving the same wall must not replay photo events");
+const edited = loadPhotoWallState();
+edited.photos.find(photo => photo.id === "new-shared").doodles = [doodle, { ...doodle, id: "role-doodle", authorType: "character" }];
+edited.photos.find(photo => photo.id === "new-private").doodles = [{ ...doodle, id: "private-doodle" }];
+savePhotoWallState(edited);
+assert.equal(heartbeatEvents.length, 2, "private or role-authored doodles must not broadcast");
+assert.equal(heartbeatEvents[1].kind, "doodle");
 console.log("Photo Wall creation-layer and default-sharing tests passed.");

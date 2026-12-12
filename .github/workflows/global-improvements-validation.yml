@@ -128,6 +128,10 @@ jobs:
         run: TZ=America/New_York npm run test:life
       - name: Photo wall sticker sizing regression tests
         run: npm run test:photo-wall
+      - name: Character heartbeat and playback arbitration regression tests
+        run: npm run test:heartbeat
+      - name: Isolated Kugou listening regression tests
+        run: npm run test:listen
       - name: ESLint
         run: npm run lint
       - name: TypeScript type check

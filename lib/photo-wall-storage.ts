@@ -1,4 +1,5 @@
 import { kvGet, kvSet, registerKvMigration } from "@/lib/kv-db";
+import { notifyHeartbeatEvent } from "./heartbeat/events";
 
 export type PhotoWallAnnotation = {
   id: string;
@@ -333,6 +334,7 @@ export function loadPhotoWallState(): PhotoWallState {
 }
 
 export function savePhotoWallState(state: PhotoWallState): void {
+  const previous = loadPhotoWallState();
   const next: PhotoWallState = {
     version: 1,
     photos: state.photos.map(normalizePhoto).filter((photo): photo is PhotoWallPhoto => photo !== null),
@@ -349,6 +351,21 @@ export function savePhotoWallState(state: PhotoWallState): void {
     },
   };
   kvSet(STORAGE_KEY, JSON.stringify(next));
+  try {
+    const before = new Map(previous.photos.map(photo => [photo.id, photo]));
+    for (const photo of next.photos.filter(p => p.ownerType === "user" && p.shareWithCharacters)) {
+      const old = before.get(photo.id);
+      if (!old || !old.shareWithCharacters) notifyHeartbeatEvent({ id: `photo:${photo.id}`, kind: "photo", shared: true, reason: `用户同步了一张共享照片：${photo.title.slice(0, 100)}` });
+      const known = new Set([...(old?.doodles || []), ...(old?.backDoodles || [])].map(d => d.id));
+      for (const d of [...(photo.doodles || []), ...(photo.backDoodles || [])]) {
+        if (d.authorType !== "character" && !known.has(d.id)) notifyHeartbeatEvent({ id: `doodle:${photo.id}:${d.id}`, kind: "doodle", shared: true, reason: `用户在共享照片上同步了涂鸦：${photo.title.slice(0, 100)}` });
+      }
+    }
+    const knownWall = new Set((previous.wallDoodles || []).map(d => d.id));
+    for (const d of next.wallDoodles || []) if (d.authorType !== "character" && !knownWall.has(d.id)) {
+      notifyHeartbeatEvent({ id: `wall-doodle:${d.id}`, kind: "doodle", shared: true, reason: "用户同步了照片墙公共涂鸦" });
+    }
+  } catch { /* Awareness cannot fail the original photo-wall save. */ }
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("photo-wall-updated"));
 }
 

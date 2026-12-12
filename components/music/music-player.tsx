@@ -2,6 +2,7 @@
 // Two visual states: cover (ambient flowing background) and glow lyrics.
 // A vinyl mode is kept as a switchable style for nostalgia.
 "use client";
+import { quoteListenLyric } from "@/lib/listen-together/quote";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMusicPlayer, type PlayMode } from "@/lib/music-context";
@@ -59,6 +60,9 @@ type BodyView = "cover" | "lyrics";
 
 export default function MusicPlayer() {
     const player = useMusicPlayer();
+    const lyricHold = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lyricHeld = useRef(false);
+    useEffect(() => () => { if (lyricHold.current) clearTimeout(lyricHold.current); }, []);
     const progressRef = useRef<HTMLDivElement>(null);
     const [isDragging, setIsDragging] = useState(false);
     const [dragTime, setDragTime] = useState(0);
@@ -132,6 +136,12 @@ export default function MusicPlayer() {
             }, duration);
         }
     }, []);
+
+    useEffect(() => {
+        const onPlaybackError = (event: Event) => showMusicToast(String((event as CustomEvent).detail || "音乐播放失败"), 3000);
+        window.addEventListener("music-playback-error", onPlaybackError);
+        return () => window.removeEventListener("music-playback-error", onPlaybackError);
+    }, [showMusicToast]);
 
     const beginMusicLoadingToast = useCallback((trackId: string) => {
         if (musicToastTimerRef.current) clearTimeout(musicToastTimerRef.current);
@@ -418,7 +428,7 @@ export default function MusicPlayer() {
     } as React.CSSProperties;
 
     return (
-        <div className="music-player mp-lumen" style={ambientVars}>
+        <div className={`music-player mp-lumen${track.kugou ? " listen-player-noir" : ""}`} style={ambientVars}>
             {musicToast && (
                 <div className="music-toast-overlay">
                     <div className="music-toast-chip">
@@ -492,7 +502,11 @@ export default function MusicPlayer() {
                                             key={i}
                                             className="mp-lyric-line"
                                             {...(i === activeLyricIdx ? { "data-active": "" } : dist === 1 ? { "data-near": "" } : {})}
-                                            onClick={(e) => handleLyricClick(i, e)}
+                                            onPointerDown={() => { lyricHeld.current = false; lyricHold.current = setTimeout(() => { if (player.currentTrack?.listenScope) { lyricHeld.current = true; quoteListenLyric(player.currentTrack.listenScope, player.currentTrack, line.text, line.time); } }, 550); }}
+                                            onPointerUp={() => { if (lyricHold.current) clearTimeout(lyricHold.current); }}
+                                            onPointerCancel={() => { if (lyricHold.current) clearTimeout(lyricHold.current); }}
+                                            onPointerLeave={() => { if (lyricHold.current) clearTimeout(lyricHold.current); }}
+                                            onClick={(e) => { if (lyricHeld.current) { e.stopPropagation(); return; } handleLyricClick(i, e); }}
                                         >
                                             {line.text || " "}
                                         </div>

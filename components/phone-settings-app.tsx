@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, createContext, type CSSProperties, type ReactNode } from "react";
-import { Activity, AlertTriangle, BatteryCharging, CalendarDays, Camera, Check, ChevronRight, Clock, Database, FileText, Fingerprint, Globe, HardDrive, Image, Info, KeyRound, Laptop, Layers, LayoutTemplate, Link2, Loader2, LogOut, MessageSquare, Mic, PhoneCall, SlidersHorizontal, UserCircle, Wrench, X, CloudUpload, Zap, Smartphone, Brain } from "lucide-react";
+import { Activity, BatteryCharging, CalendarDays, Camera, Check, ChevronRight, Database, Fingerprint, Globe, HardDrive, Image, Info, KeyRound, Laptop, Layers, LayoutTemplate, Link2, Loader2, LogOut, MessageSquare, Mic, PhoneCall, SlidersHorizontal, UserCircle, Wrench, X, CloudUpload, Zap, Smartphone, Brain } from "lucide-react";
 import { ConfirmDialog } from "./ui/modal";
 import { useAccount } from "@/lib/account-context";
 import { isSelfHostedModeEnabled } from "@/lib/self-hosting";
@@ -14,6 +14,7 @@ import { WorldBookManager } from "./settings/worldbook-manager";
 import { RegexManager } from "./settings/regex-manager";
 import { DataManagement } from "./settings/data-management";
 import { CloudProactiveSettings } from "./settings/cloud-proactive-settings";
+import { HeartbeatSettings } from "./settings/heartbeat-settings";
 import { PortableCenter } from "./settings/portable-center";
 import { ChatMemorySettings } from "./settings/chat-memory-settings";
 import { UserIdentitySettings } from "./settings/user-identity";
@@ -64,6 +65,7 @@ type SubPage =
     | "regex"
     | "data"
     | "cloudProactive"
+    | "heartbeat"
     | "portable"
     | "chatMemory"
     | "binding"
@@ -85,6 +87,7 @@ type SubPage =
     | "about";
 
 const SETTINGS_MENU = [
+    { id: "heartbeat", icon: Activity, label: "心跳自主唤醒", desc: "八项驱力 / 礼让闸门 / 后台留痕", iconColor: BINDING_ACCENTS.memory, glass: "" },
     { id: "cloudProactive", icon: MessageSquare, label: "后台主动联系", desc: "关掉网页也能聊天 / 小红书找话题", iconColor: BINDING_ACCENTS.api, glass: "" },
     { id: "api", icon: HardDrive, label: "API 设置", desc: "大模型接口", iconColor: BINDING_ACCENTS.api , glass: "api" },
     { id: "voice", icon: Mic, label: "语音 API", desc: "语音合成", iconColor: BINDING_ACCENTS.voice , glass: "voice" },
@@ -111,22 +114,6 @@ const SETTINGS_MENU = [
     { id: "diagnostics", icon: Smartphone, label: "故障诊断与设备兼容性", desc: "运行故障检查、屏幕适配、原生接口能力与诊断报告", iconColor: BINDING_ACCENTS.memory , glass: "" },
     { id: "about", icon: Info, label: "关于与声明", desc: "版本与协议", iconColor: BINDING_ACCENTS.memory , glass: "about" },
 ] as const;
-
-const realtimeIconStyle = {
-    "--icon-color": CONTENT_APP_ACCENTS.calendar,
-} as CSSProperties;
-
-const keepAliveIconStyle = {
-    "--icon-color": CONTENT_APP_ACCENTS.chat,
-} as CSSProperties;
-
-const promptViewerIconStyle = {
-    "--icon-color": BINDING_ACCENTS.preset,
-} as CSSProperties;
-
-const quickActionIconStyle = {
-    "--icon-color": BINDING_ACCENTS.worldBook,
-} as CSSProperties;
 
 const accountIconStyle = {
     "--icon-color": BINDING_ACCENTS.identity,
@@ -350,6 +337,8 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                 return <DataManagement onNotice={onNotice} />;
             case "cloudProactive":
                 return <CloudProactiveSettings />;
+            case "heartbeat":
+                return <HeartbeatSettings />;
             case "portable":
                 return <PortableCenter onNotice={onNotice} />;
             case "chatMemory":
@@ -547,7 +536,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                             </div>
                             <div className="mt-[10px]">
                                 <CardGrid
-                                    items={SETTINGS_MENU.filter(item => ["cloudProactive", "weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
+                                    items={SETTINGS_MENU.filter(item => ["heartbeat", "cloudProactive", "weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
                                 />
                             </div>
                             <div className="mt-[10px]">

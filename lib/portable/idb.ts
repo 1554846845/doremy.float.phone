@@ -11,8 +11,8 @@ const KV_DB_NAME = "AiPhoneKvDB";
 /** 已知数据库名的兜底清单（浏览器不支持 indexedDB.databases() 时使用）。 */
 export function knownDatabaseNames(): string[] {
     const names = new Set<string>([KV_DB_NAME]);
-    for (const module of DATA_MODULES) {
-        for (const source of module.sources) {
+    for (const dataModule of DATA_MODULES) {
+        for (const source of dataModule.sources) {
             if (source.type === "indexeddb") names.add(source.dbName);
         }
     }

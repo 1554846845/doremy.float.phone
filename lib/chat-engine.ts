@@ -1,3 +1,4 @@
+import { buildListenContext } from "./listen-together/runtime";
 // lib/chat-engine.ts
 
 import { createSseJsonParser } from "./sse-json";
@@ -434,6 +435,8 @@ type ChatPromptBuildOptions = {
     worldBookActivationContext?: string;
     activateAllWorldBooks?: boolean;
     toolsAllowed?: boolean;
+    /** One-off background planning: forbid action tags and automatic memory writes. */
+    sideEffectsAllowed?: boolean;
     forceEnableTools?: boolean;
     /** 只随本次请求送出的系统提示：不落库、不进历史、下一轮读不到。
      *  定时查岗这类「一次性事件」用它告诉角色此刻该怎么回应。 */
@@ -2251,6 +2254,10 @@ export async function buildChatPromptMessages(
     // 放在最后：它是「此刻该怎么回应」的即时要求，压过前面所有常驻设定。
     // 只存在于本次请求的 messages 数组里，没人把它写进聊天记录，所以不会
     // 在后续每一轮被重新读到、变成反复念叨。
+    if (!isOfflineMode && !session.isGroup && character?.id && (!options?.appId || ["chat", "heartbeat"].includes(options.appId))) {
+        const listenContext = buildListenContext(character.id);
+        if (listenContext) llmMessages.push({ role: "system", content: listenContext });
+    }
     const ephemeralSystemNote = options?.ephemeralSystemNote?.trim();
     if (ephemeralSystemNote) {
         llmMessages.push({ role: "system", content: ephemeralSystemNote });
@@ -2532,7 +2539,7 @@ async function generateNativeChatCompletion(
         displayContent = stripPresetTexts(displayContent, preset);
 
         const { cleanText: afterActionStrip, actions } = parseActionTags(displayContent);
-        if (actions.length > 0) {
+        if (actions.length > 0 && options?.sideEffectsAllowed !== false) {
             throwIfAborted(options?.signal);
             dispatchActions(actions, actionContext).catch(err => console.warn("[ChatEngine] Action dispatch failed:", err));
         }
@@ -2989,7 +2996,7 @@ async function generateChatCompletionCore(
         const textOutput = dsmlPass.text;
         // Parse actions (朋友圈 etc) — strip from display text but keep tool tags
         const { cleanText: afterActionStrip, actions } = parseActionTags(textOutput);
-        if (actions.length > 0) {
+        if (actions.length > 0 && options?.sideEffectsAllowed !== false) {
             throwIfAborted(options?.signal);
             dispatchActions(actions, actionContext).catch(err => console.warn("[ChatEngine] Action dispatch failed:", err));
         }
@@ -3228,7 +3235,7 @@ async function generateChatCompletionCore(
     const isGameRecallChat = (options?.appId ?? "chat") === "chat" && !!lastUserMessage
         && (/泰拉瑞亚|星露谷|terraria|stardew/i.test(lastUserMessage.content || "")
             || await import("./game-memory/storage").then(m => m.listGameRecallTurnIds(character.id)).then(ids => ids.has(lastUserMessage.id)).catch(() => false));
-    if (!isTerrariaChannel && !isGameRecallChat) (async () => {
+    if (options?.sideEffectsAllowed !== false && !isTerrariaChannel && !isGameRecallChat) (async () => {
         try {
             incrementEventCounter(character.id); // user message
             incrementEventCounter(character.id); // AI reply

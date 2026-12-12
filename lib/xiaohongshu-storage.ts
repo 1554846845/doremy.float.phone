@@ -1,4 +1,6 @@
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+import { notifyHeartbeatEvent } from "./heartbeat/events";
+import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import {
   DEFAULT_XIAOHONGSHU_PROFILE,
@@ -381,8 +383,28 @@ export function loadXiaohongshuState(): XiaohongshuState {
 }
 
 export function saveXiaohongshuState(state: XiaohongshuState): XiaohongshuState {
+  const previous = loadXiaohongshuState();
   const next = { ...state, updatedAt: new Date().toISOString() };
   kvSet(XHS_STATE_KEY, JSON.stringify(next));
+  // Only new, targeted comments/mentions wake a role; reading or liking never loops.
+  try {
+    const seenNotes = new Set(previous.notes.map(note => note.id));
+    const seen = new Set(previous.notes.flatMap(note => note.comments.map(comment => comment.id)));
+    for (const note of next.notes) {
+      if (seenNotes.has(note.id) || note.source === "character" || !Number.isFinite(Date.parse(note.createdAt)) || Date.now() - Date.parse(note.createdAt) > 120000) continue;
+      for (const character of loadCharacters()) if (`${note.title}\n${note.body}`.includes(`@${character.name}`)) {
+        notifyHeartbeatEvent({ id: `xhs-mention:${note.id}:${character.id}`, kind: "xhs", characterId: character.id, reason: `小红书新艾特：${note.title.slice(0, 100)}` });
+      }
+    }
+    for (const note of next.notes) for (const comment of note.comments) {
+      if (seen.has(comment.id) || comment.authorType === "character" || !Number.isFinite(Date.parse(comment.createdAt)) || Date.now() - Date.parse(comment.createdAt) > 120000) continue;
+      for (const character of loadCharacters()) {
+        if ((note.source === "character" && note.authorId === character.id) || comment.text.includes(`@${character.name}`)) {
+          notifyHeartbeatEvent({ id: `xhs:${comment.id}:${character.id}`, kind: "xhs", characterId: character.id, reason: `小红书新评论/艾特：${comment.text.slice(0, 200)}` });
+        }
+      }
+    }
+  } catch { /* Secondary awareness cannot affect the original save. */ }
   return next;
 }
 
