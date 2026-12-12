@@ -45,8 +45,8 @@ android {
         //         把 App 当成机器人返回 705；壳内识别改用 document-start 注入的全局标记。
         // 1.0.31：安装后一次性清理旧 Service Worker/CacheStorage，修复部署换 hash 后
         //         旧 HTML 请求已删除 chunk 导致的「Loading chunk ... failed」。
-        versionCode 30
-        versionName "1.0.31"
+        versionCode 31
+        versionName "1.0.32"
         buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
     }
 

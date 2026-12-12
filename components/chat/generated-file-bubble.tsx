@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatMessage } from "@/lib/chat-storage";
-import { downloadUrl } from "@/lib/download-utils";
-import { isMediaStoreRef, loadMediaBlob, loadMediaObjectUrl } from "@/lib/media-cache-storage";
+import { downloadFile, fetchFileBlob, withFileTimeout } from "@/lib/download-utils";
+import { isMediaStoreRef, loadMediaBlob } from "@/lib/media-cache-storage";
 import styles from "./generated-file-bubble.module.css";
 
 type PreviewKind = "markdown" | "text" | "pdf" | "unsupported";
@@ -53,8 +53,7 @@ async function resolveBlob(msg: ChatMessage): Promise<Blob | null> {
         return loaded?.blob ?? null;
     }
     try {
-        const response = await fetch(raw);
-        return await response.blob();
+        return await fetchFileBlob(raw);
     } catch {
         return null;
     }
@@ -64,38 +63,20 @@ export function GeneratedFileBubble({ msg }: { msg: ChatMessage }) {
     const rawUrl = msg.mediaUrl || "";
     const fileName = msg.mediaData?.fileName || msg.content || "文件";
     const ext = extensionOf(msg);
-    const isPdf = ext === "pdf";
-    // 聊天里只放媒体库引用；图片型 URL 直接可用，media-store 需要异步换成 objectURL。
-    const [resolvedUrl, setResolvedUrl] = useState(() => (isMediaStoreRef(rawUrl) || isPdf ? "" : rawUrl));
     const [expired, setExpired] = useState(false);
     const [open, setOpen] = useState(false);
     const [downloading, setDownloading] = useState(false);
 
     useEffect(() => {
-        let revoke = "";
         let cancelled = false;
-        if (!isMediaStoreRef(rawUrl)) {
-            setResolvedUrl(isPdf ? "" : rawUrl);
-            setExpired(false);
-            return;
+        setExpired(false);
+        if (isMediaStoreRef(rawUrl)) {
+            void loadMediaBlob(rawUrl).then(value => {
+                if (!cancelled) setExpired(!value);
+            }).catch(() => { if (!cancelled) setExpired(true); });
         }
-        loadMediaObjectUrl(rawUrl).then((url) => {
-            if (cancelled) {
-                if (url) URL.revokeObjectURL(url);
-                return;
-            }
-            if (url) {
-                setResolvedUrl(url);
-                revoke = url;
-            } else {
-                setExpired(true);
-            }
-        });
-        return () => {
-            cancelled = true;
-            if (revoke) URL.revokeObjectURL(revoke);
-        };
-    }, [rawUrl, isPdf]);
+        return () => { cancelled = true; };
+    }, [rawUrl]);
 
     const meta = EXT_META[ext] || { label: ext.toUpperCase() || "FILE", color: "#475569" };
     const sizeText = formatSize(msg.mediaData?.fileSize);
@@ -105,19 +86,18 @@ export function GeneratedFileBubble({ msg }: { msg: ChatMessage }) {
         if (downloading) return;
         setDownloading(true);
         try {
-            const blob = await resolveBlob(msg);
-            const objectUrl = blob ? URL.createObjectURL(blob) : (resolvedUrl || rawUrl);
-            try {
-                await downloadUrl(objectUrl, fileName);
-            } finally {
-                if (blob) setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-            }
+            const blob = await withFileTimeout(resolveBlob(msg));
+            if (!blob) throw new Error("文件数据不可用或已过期");
+            await downloadFile(blob, fileName);
         } catch (error) {
-            console.warn("[chat-file] 下载失败", error);
+            window.dispatchEvent(new CustomEvent("app-global-notice", { detail: {
+                kind: error instanceof DOMException && error.name === "AbortError" ? "info" : "error",
+                message: error instanceof Error ? error.message : "文件保存失败", at: Date.now(),
+            } }));
         } finally {
             setDownloading(false);
         }
-    }, [downloading, fileName, msg, rawUrl, resolvedUrl]);
+    }, [downloading, fileName, msg]);
 
     if (expired) {
         return (

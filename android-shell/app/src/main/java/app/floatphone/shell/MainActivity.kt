@@ -214,8 +214,37 @@ class MainActivity : AppCompatActivity() {
         val file: File?,
         val stream: OutputStream,
         var bytes: Long = 0L,
+        val document: Boolean = false,
     )
     private val chunkedFileWrites = ConcurrentHashMap<String, ChunkedFileWrite>()
+    private val saveDocumentStates = ConcurrentHashMap<String, String>()
+    @Volatile private var pendingSaveDocument: String? = null
+    private val saveDocumentLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val token = pendingSaveDocument
+        pendingSaveDocument = null
+        if (token != null && saveDocumentStates[token] == "pending") {
+            val uri = result.data?.data
+            if (result.resultCode != RESULT_OK || uri == null) {
+                saveDocumentStates.remove(token)
+            } else {
+                // Opening a cloud document provider may block; keep I/O off the UI thread.
+                Thread {
+                    try {
+                        val stream = contentResolver.openOutputStream(uri, "w") ?: error("无法写入所选文件")
+                        synchronized(saveDocumentStates) {
+                            if (saveDocumentStates[token] == "pending") {
+                                chunkedFileWrites[token] = ChunkedFileWrite(uri, null, stream, document = true)
+                                saveDocumentStates[token] = "ready"
+                            } else {
+                                stream.close()
+                                runCatching { contentResolver.delete(uri, null, null) }
+                            }
+                        }
+                    } catch (_: Exception) { saveDocumentStates[token] = "error" }
+                }.start()
+            }
+        }
+    }
     private var recoveryOverlay: View? = null
     private var recoveryBoot = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -1642,6 +1671,14 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
     }
 
     override fun onDestroy() {
+        synchronized(saveDocumentStates) { saveDocumentStates.clear() }
+        chunkedFileWrites.keys.toList().forEach { token ->
+            chunkedFileWrites.remove(token)?.let { session ->
+                runCatching { synchronized(session) { session.stream.close() } }
+                session.uri?.let { uri -> runCatching { contentResolver.delete(uri, null, null) } }
+                session.file?.delete()
+            }
+        }
         runCatching { abandonCallAudioFocusInternal() }
         HarnessAgent.stop()
         // Recovery mode intentionally returns before creating a WebView. Keep its
@@ -3071,6 +3108,44 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
          * 大文件分块写入：网页先 begin，拿 token 后逐块 append，最后 finish。
          * 这样不用把整个备份文件序列化成一个巨大的 Base64 字符串，避免 WebView OOM。
          */
+        /** SAF: user selects the provider, directory and filename; no storage permission needed. */
+        @JavascriptInterface
+        fun requestSaveDocument(fileName: String): String {
+            if (!isTrustedShellPage()) return ""
+            val token = UUID.randomUUID().toString()
+            synchronized(saveDocumentStates) {
+                if (pendingSaveDocument != null) return ""
+                pendingSaveDocument = token
+                saveDocumentStates[token] = "pending"
+            }
+            runOnUiThread {
+                try {
+                    saveDocumentLauncher.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = guessMimeType(fileName)
+                        putExtra(Intent.EXTRA_TITLE, fileName.replace('/', '_').replace('\\', '_').take(120))
+                    })
+                } catch (_: Exception) {
+                    pendingSaveDocument = null
+                    saveDocumentStates[token] = "error"
+                }
+            }
+            return token
+        }
+
+        @JavascriptInterface
+        fun getSaveDocumentState(token: String): String {
+            if (!isTrustedShellPage()) return "error"
+            return saveDocumentStates[token] ?: "cancelled"
+        }
+
+        @JavascriptInterface
+        fun cancelSaveDocument(token: String) {
+            if (!isTrustedShellPage()) return
+            synchronized(saveDocumentStates) { saveDocumentStates.remove(token) }
+            abortChunkedFile(token)
+        }
+
         @JavascriptInterface
         fun beginChunkedFile(fileName: String): String {
             val safeName = fileName
@@ -3117,12 +3192,15 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
 
         @JavascriptInterface
         fun finishChunkedFile(token: String): Boolean {
+            saveDocumentStates.remove(token)
             val session = chunkedFileWrites.remove(token) ?: return false
             return runCatching {
-                synchronized(session) { session.stream.flush(); session.stream.close() }
+                synchronized(session) {
+                    try { session.stream.flush() } finally { session.stream.close() }
+                }
                 if (session.bytes <= 0L) throw IllegalStateException("没有写入任何字节")
                 val uri = session.uri
-                if (uri != null) {
+                if (uri != null && !session.document) {
                     val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                     contentResolver.update(uri, values, null, null)
                 }
@@ -3135,6 +3213,7 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
 
         @JavascriptInterface
         fun abortChunkedFile(token: String) {
+            saveDocumentStates.remove(token)
             val session = chunkedFileWrites.remove(token) ?: return
             runCatching { synchronized(session) { session.stream.close() } }
             session.uri?.let { uri -> runCatching { contentResolver.delete(uri, null, null) } }

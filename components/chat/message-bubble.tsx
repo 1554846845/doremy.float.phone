@@ -2209,17 +2209,24 @@ export function MediaImageWithPreview({
     );
 }
 
-function MediaSaveButton({ url, filename }: { url: string; filename: string }) {
+function MediaSaveButton({ url, filename, chooseLocation = false }: { url: string; filename: string; chooseLocation?: boolean }) {
+    const [saving, setSaving] = useState(false);
     return (
         <button
             className="chat-media-file-save"
+            disabled={saving}
             aria-label="保存文件"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={async (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                const { downloadUrl } = await import("@/lib/download-utils");
-                await downloadUrl(url, filename);
+                if (saving) return;
+                setSaving(true);
+                try {
+                    const { downloadUrl } = await import("@/lib/download-utils");
+                    await downloadUrl(url, filename, chooseLocation ? { destination: "file" } : undefined);
+                } catch { /* The shared save entry displays the cancellation/error. */ }
+                finally { setSaving(false); }
             }}
         >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
@@ -2500,8 +2507,8 @@ function MediaFileBubble({
                 // 与右侧保存按钮同路：iOS 走系统分享卡，其余平台常规下载（window.open 在 iOS 上会跳浏览器）
                 void (async () => {
                     const { downloadUrl } = await import("@/lib/download-utils");
-                    await downloadUrl(url, ensureExtension(title, "file"));
-                })();
+                    await downloadUrl(url, ensureExtension(title, "file"), { destination: "file" });
+                })().catch(() => { /* The shared save entry displays the error. */ });
             }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                     <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" /><path d="M14 2v6h6" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
@@ -2509,7 +2516,7 @@ function MediaFileBubble({
                 <span className="chat-media-file-title">{title}</span>
                 {msg.mediaData?.fileText && <span className="chat-media-file-time">点击预览文字</span>}
             </div>
-            {url && <MediaSaveButton url={url} filename={ensureExtension(title, "file")} />}
+            {url && <MediaSaveButton url={url} filename={ensureExtension(title, "file")} chooseLocation />}
             {showFilePreview && msg.mediaData?.fileText && (
                 <div className="modal-overlay" onClick={() => setShowFilePreview(false)}>
                     <div className="modal-dialog" onClick={event => event.stopPropagation()} style={{ maxWidth: 560, width: "min(92vw, 560px)", maxHeight: "78vh", display: "flex", flexDirection: "column" }}>

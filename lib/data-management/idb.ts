@@ -315,34 +315,36 @@ async function exportIndexedDbSource(
         };
       });
       const records: StoreRecordBackup[] = [];
-      const rawRecords: StoreRecordBackup[] = [];
-      const request = store.openCursor();
-
-      await new Promise<void>((resolve, reject) => {
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) {
-            resolve();
-            return;
-          }
-          rawRecords.push({ key: cursor.primaryKey, value: cursor.value });
-          cursor.continue();
-        };
-        request.onerror = () => reject(request.error);
-      });
-
-      // 逐条序列化，并立刻松开原始记录的引用。游标必须先排空（IDB 事务里不能 await），
-      // 但排空之后没理由让原始值和序列化结果两份同时活着——大库导出时这份多余的拷贝
-      // 就是压垮移动端的最后一根稻草。原地置空，顺序不变，边走边还内存。
-      for (let index = 0; index < rawRecords.length; index += 1) {
-        const record = rawRecords[index];
-        rawRecords[index] = undefined as unknown as StoreRecordBackup;
-        const filtered = filterOldDynamicImages(source.dbName, storeName, record.value, imageCutoffMs);
-        if (filtered.skip) continue;
-        records.push({
-          key: await serializeValue(record.key),
-          value: await serializeValue(filtered.value, collector, { excludeMedia }),
+      let lastKey: IDBValidKey | undefined;
+      for (;;) {
+        const rawRecords: StoreRecordBackup[] = [];
+        const batch = db.transaction(storeName, "readonly");
+        const request = batch.objectStore(storeName).openCursor(lastKey === undefined ? undefined : IDBKeyRange.lowerBound(lastKey, true));
+        await new Promise<void>((resolve, reject) => {
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) return;
+            rawRecords.push({ key: cursor.primaryKey, value: cursor.value });
+            lastKey = cursor.primaryKey;
+            if (rawRecords.length < 128) cursor.continue();
+          };
+          request.onerror = () => reject(request.error);
+          batch.oncomplete = () => resolve();
+          batch.onerror = () => reject(batch.error);
+          batch.onabort = () => reject(batch.error ?? new Error("读取备份数据被中断"));
         });
+        for (let index = 0; index < rawRecords.length; index += 1) {
+          const record = rawRecords[index];
+          rawRecords[index] = undefined as unknown as StoreRecordBackup;
+          const filtered = filterOldDynamicImages(source.dbName, storeName, record.value, imageCutoffMs);
+          if (filtered.skip) continue;
+          records.push({
+            key: await serializeValue(record.key),
+            value: await serializeValue(filtered.value, collector, { excludeMedia }),
+          });
+        }
+        if (rawRecords.length < 128) break;
+        await new Promise(resolve => setTimeout(resolve, 0));
       }
 
       stores.push({

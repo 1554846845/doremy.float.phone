@@ -1,5 +1,6 @@
 import JSZip from "jszip";
-import { downloadFile, type DownloadFileOptions } from "../download-utils";
+import { addBlobToZip } from "./zip-blob-stream";
+import { downloadFile, withFileTimeout, type DownloadFileOptions } from "../download-utils";
 import { sha256BlobHex } from "../sha256-stream";
 import { CLOUD_CREDENTIAL_KV_KEYS, DATA_MODULES } from "./modules";
 import { clearSource, exportSource, importSource, inspectSource } from "./idb";
@@ -151,6 +152,7 @@ export async function inspectData(): Promise<DataSnapshot> {
 }
 
 export type BackupOptions = {
+  onProgress?: (message: string) => void;
   /** Strip embedded images/audio/video (keeps text/config/structure + avatars). */
   excludeMedia?: boolean;
   /** Keep only recent dynamic images; avatars and desktop/theme assets stay complete. */
@@ -355,7 +357,9 @@ export async function createBackupBlob(moduleIds?: DataModuleId[], options: Back
       // One collector per source. writtenMedia still dedupes identical objects
       // across the complete archive.
       const collector = createMediaCollector();
-      const built = await buildSingleSourcePayload(dataModule, sourceIndex, options, collector);
+      options.onProgress?.(`读取「${dataModule.label}」 ${sourceIndex + 1}/${dataModule.sources.length}`);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const built = await withFileTimeout(buildSingleSourcePayload(dataModule, sourceIndex, options, collector), 300_000);
       warnings.push(...built.warnings);
       moduleRecords += built.records;
 
@@ -364,14 +368,14 @@ export async function createBackupBlob(moduleIds?: DataModuleId[], options: Back
       const jsonBytes = utf8Bytes(json);
       const sourceBlob = new Blob([json], { type: "application/json" });
       json = null;
-      zip.file(`modules/${dataModule.id}/${String(sourceIndex).padStart(3, "0")}.json`, sourceBlob);
+      addBlobToZip(zip, `modules/${dataModule.id}/${String(sourceIndex).padStart(3, "0")}.json`, sourceBlob);
 
       let mediaBytes = 0;
       for (const [ref, mediaBlob] of collector.media) {
         mediaBytes += mediaBlob.size;
         if (writtenMedia.has(ref)) continue;
         writtenMedia.add(ref);
-        zip.file(`media/${ref}.bin`, mediaBlob, { compression: "STORE" });
+        addBlobToZip(zip, `media/${ref}.bin`, mediaBlob, "STORE");
       }
       collector.media.clear();
       moduleBytes += jsonBytes + mediaBytes;
@@ -399,7 +403,7 @@ export async function createBackupBlob(moduleIds?: DataModuleId[], options: Back
       const payload: ModulePayload = { moduleId: CLOUD_CREDENTIAL_MODULE, sources: [sourcePayload] };
       const json = JSON.stringify(payload);
       const jsonBytes = utf8Bytes(json);
-      zip.file(`modules/${CLOUD_CREDENTIAL_MODULE}/${String(CLOUD_CREDENTIAL_SOURCE_INDEX).padStart(3, "0")}.json`, new Blob([json], { type: "application/json" }));
+      addBlobToZip(zip, `modules/${CLOUD_CREDENTIAL_MODULE}/${String(CLOUD_CREDENTIAL_SOURCE_INDEX).padStart(3, "0")}.json`, new Blob([json], { type: "application/json" }));
       const entry = manifestModules.find((m) => m.id === CLOUD_CREDENTIAL_MODULE);
       if (entry) { entry.records += records; entry.bytes += jsonBytes; }
       totalRecords += records;
@@ -420,7 +424,8 @@ export async function createBackupBlob(moduleIds?: DataModuleId[], options: Back
   };
   zip.file("manifest.json", JSON.stringify(manifest, null, 2));
 
-  const blob = await generateZipBlob(zip);
+  options.onProgress?.("正在压缩备份：0%");
+  const blob = await generateZipBlob(zip, options.onProgress);
   return { blob, manifest, warnings };
 }
 
@@ -432,7 +437,7 @@ const ZIP_FLUSH_BYTES = 8 * 1024 * 1024;
  * 一片，几百 MB 的备份到这一步仍可能被系统杀页——前面省下来的全白省。改成边压边把
  * 分片封进 Blob（浏览器通常落盘），堆里任何时刻只留最后不到 8MB。
  */
-function generateZipBlob(zip: JSZip): Promise<Blob> {
+function generateZipBlob(zip: JSZip, onProgress?: (message: string) => void): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const parts: Blob[] = [];
     // Cast 同 serializers.bytesToBlob：TS 5.7 把 Uint8Array 标成 <ArrayBufferLike>，
@@ -447,25 +452,37 @@ function generateZipBlob(zip: JSZip): Promise<Blob> {
       pendingBytes = 0;
     };
 
+    let lastProgress = -1;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const stream = zip.generateInternalStream({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 1 }, streamFiles: true });
+    const armWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        stream.pause(); parts.length = 0; pending = [];
+        reject(new Error("压缩备份超时，请尝试不含多媒体的备份"));
+      }, 120_000);
+    };
     try {
-      zip.generateInternalStream({ type: "uint8array", compression: "DEFLATE" })
-        .on("data", (chunk: Uint8Array) => {
+      armWatchdog();
+      stream
+        .on("data", (chunk: Uint8Array, metadata: { percent: number }) => {
+          armWatchdog();
+          const percent = Math.floor(metadata.percent);
+          if (percent !== lastProgress) { lastProgress = percent; onProgress?.(`正在压缩备份：${percent}%`); }
           pending.push(chunk as unknown as BlobPart);
           pendingBytes += chunk.length;
           if (pendingBytes >= ZIP_FLUSH_BYTES) flush();
         })
-        .on("error", (error: Error) => reject(error))
+        .on("error", (error: Error) => { clearTimeout(watchdog); reject(error); })
         .on("end", () => {
+          clearTimeout(watchdog);
           flush();
           resolve(new Blob(parts, { type: "application/zip" }));
         })
         .resume();
     } catch (error) {
-      // 老版本 JSZip 没有 generateInternalStream 时退回一次性生成——慢且吃内存，
-      // 但总比导不出来强。
-      zip.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: "application/zip" })
-        .then(resolve)
-        .catch(() => reject(error));
+      clearTimeout(watchdog);
+      reject(error);
     }
   });
 }
