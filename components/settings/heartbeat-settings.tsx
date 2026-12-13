@@ -159,7 +159,7 @@ export function HeartbeatSettings() {
       {state?.memory && <details><summary className="text-xs cursor-pointer">该角色的心跳记忆</summary><p className="text-sm whitespace-pre-wrap mt-2">{state.memory}</p></details>}
       {!logs.length && <p className="text-sm opacity-60">暂无记录。启用后会记录每次 tick 或合并事件的发言、静默、拦截与异常。</p>}
       <div className="space-y-3">{(showAllLogs ? logGroups : logGroups.slice(0, 12)).map(group => { const log = group[0]; return <article key={log.id} className="border-t pt-2 text-xs">
-        <div className="flex justify-between gap-2 opacity-70"><time>{new Date(log.at).toLocaleString("zh-CN")}</time><span>{statusLabels[log.status]}</span></div>
+        {group.length === 1 && <div className="flex justify-between gap-2 opacity-70"><time>{new Date(log.at).toLocaleString("zh-CN")}</time><span>{statusLabels[log.status]}</span></div>}
         {group.length > 1 ? <details><summary>连续礼让 / pass · {group.length} 次（{new Date(group[group.length - 1].at).toLocaleTimeString("zh-CN")} — {new Date(log.at).toLocaleTimeString("zh-CN")}）</summary>{group.map(row => <p key={row.id} className="mt-1">{new Date(row.at).toLocaleTimeString("zh-CN")} · {reasons[row.reason] || row.reason} {row.detail}</p>)}</details> : <><p className="mt-1">{reasons[log.reason] || log.reason}</p>{log.detail && <p className="whitespace-pre-wrap opacity-70 mt-1">{log.detail}</p>}</>}
       </article>; })}</div>
       {logGroups.length > 12 && <button className="text-xs underline" onClick={() => setShowAllLogs(v => !v)}>{showAllLogs ? "收起，只看最近 12 条" : `展开其余 ${logGroups.length - 12} 条`}</button>}

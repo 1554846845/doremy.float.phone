@@ -1310,17 +1310,17 @@ function DiaryEntryDetail({
           </div>
           <DiaryAnnotations key={entry.id} entry={entry} />
           <nav className="diary-entry-reading-nav"><button type="button" onClick={onPrevious} disabled={readingIndex <= 0}>上一篇</button><span>{readingIndex >= 0 ? readingIndex + 1 : 0} / {readingCount}</span><button type="button" onClick={onNext} disabled={readingIndex < 0 || readingIndex >= readingCount - 1}>下一篇</button></nav>
-          <div className="diary-entry-detail-actions">
-            <button type="button" onClick={onToggleFavorite} aria-pressed={Boolean(entry.isFavorite)}><Heart size={15} fill={entry.isFavorite ? "currentColor" : "none"} />{entry.isFavorite ? "已珍藏" : "珍藏"}</button>
-            <button type="button" onClick={onEdit}><Pencil size={15} />编辑</button>
-            <button type="button" onClick={() => onExport("txt")}>导出 TXT</button>
-            <button type="button" onClick={() => onExport("md")}>导出 Markdown</button>
-            {entry.revisionHistory?.length ? <button type="button" onClick={onRestore}><RotateCcw size={15} />恢复上版</button> : null}
-          </div>
           <footer className="diary-entry-detail-signature">
             <span>{entry.characterName}{entry.updatedAt !== entry.createdAt ? " · 已编辑" : ""}</span>
             <time>{formatEntryTime(entry.createdAt)}</time>
           </footer>
+        </div>
+        <div className="diary-entry-detail-actions">
+          <button type="button" onClick={onToggleFavorite} aria-pressed={Boolean(entry.isFavorite)}><Heart size={15} fill={entry.isFavorite ? "currentColor" : "none"} />{entry.isFavorite ? "已珍藏" : "珍藏"}</button>
+          <button type="button" onClick={onEdit}><Pencil size={15} />编辑</button>
+          <button type="button" onClick={() => onExport("txt")}>导出 TXT</button>
+          <button type="button" onClick={() => onExport("md")}>导出 Markdown</button>
+          {entry.revisionHistory?.length ? <button type="button" onClick={onRestore}><RotateCcw size={15} />恢复上版</button> : null}
         </div>
       </article>
     </div>

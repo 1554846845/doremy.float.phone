@@ -105,6 +105,25 @@ assert.ok((await repository.loadHeartbeatLogs("account-a", "a")).some(l => l.rea
 assert.equal((await repository.loadHeartbeatLogs("account-b", "a")).length, 0);
 failRepositoryWrites = false;
 
+// Expired audit rows are deleted across scopes, including volatile failure logs.
+{
+  const originalNow = now;
+  const retention = 3 * 86400000;
+  const rows = tables.get("logs");
+  const audit = { accountId: "retention", characterId: "role", status: "pass", reason: "test", detail: "" };
+  rows.set("expired", { ...audit, id: "expired", at: now - retention - 1 });
+  rows.set("boundary", { ...audit, id: "boundary", at: now - retention });
+  assert.deepEqual(clone(await repository.loadHeartbeatLogs("retention", "role")).map(row => row.id), ["boundary"]);
+  assert.equal(rows.has("expired"), false, "reads must physically remove expired rows");
+  now += retention + 1;
+  assert.equal((await repository.loadHeartbeatLogs("account-a", "a")).length, 0, "expired durable and fallback logs must disappear");
+  rows.set("expired-other-scope", { ...audit, id: "expired-other-scope", at: now - retention - 1 });
+  await repository.appendHeartbeatLog("retention", "new-role", "pass", "fresh");
+  assert.equal(rows.has("expired-other-scope"), false, "writes also prune old rows across scopes");
+  assert.equal((await repository.loadHeartbeatLogs("retention", "new-role")).length, 1);
+  now = originalNow;
+}
+
 // Real XHS save hooks: newly targeted content only, without self-generated loops.
 let xhsRaw = null;
 const xhsEvents = [];

@@ -15,6 +15,14 @@ class HeartbeatDatabase extends Dexie {
 }
 const db = new HeartbeatDatabase();
 const volatileLogs = new Map<string, HeartbeatLog[]>();
+const LOG_RETENTION_MS = 3 * 86400000;
+function pruneVolatileLogs(cutoff: number) {
+  for (const [scope, rows] of volatileLogs) {
+    const recent = rows.filter(row => row.at >= cutoff);
+    if (recent.length) volatileLogs.set(scope, recent);
+    else volatileLogs.delete(scope);
+  }
+}
 const key = (account: string, role: string) => {
   if (!account) throw new Error("missing_account");
   return JSON.stringify([account, role]);
@@ -82,8 +90,9 @@ export async function saveHeartbeatState(account: string, state: HeartbeatState)
 export async function appendHeartbeatLog(account: string, characterId: string, status: HeartbeatLog["status"], reason: string, detail = ""): Promise<void> {
   const scope = key(account, characterId);
   const entry: HeartbeatLog = { id: crypto.randomUUID(), accountId: account, characterId, at: Date.now(), status, reason: reason.slice(0, 500), detail: detail.slice(0, 1600) };
+  pruneVolatileLogs(entry.at - LOG_RETENTION_MS);
   try { await db.transaction("rw", db.logs, async () => {
-    await db.logs.where("at").below(Date.now() - 3 * 86400000).delete();
+    await db.logs.where("at").below(entry.at - LOG_RETENTION_MS).delete();
     await db.logs.put(entry);
     const rows = await db.logs.where("[accountId+characterId]").equals([account, characterId]).sortBy("at");
     await db.logs.bulkDelete(rows.slice(0, Math.max(0, rows.length - 100)).map(row => row.id));
@@ -96,8 +105,10 @@ export async function appendHeartbeatLog(account: string, characterId: string, s
 }
 export async function loadHeartbeatLogs(account: string, characterId: string): Promise<HeartbeatLog[]> {
   const scope = key(account, characterId);
-  const fallback = (volatileLogs.get(scope) || []).filter(row => row.at >= Date.now() - 3 * 86400000);
-  await db.logs.where("at").below(Date.now() - 3 * 86400000).delete().catch(() => {});
-  try { return [...fallback, ...await db.logs.where("[accountId+characterId]").equals([account, characterId]).sortBy("at")].sort((a, b) => b.at - a.at).slice(0, 100); }
+  const cutoff = Date.now() - LOG_RETENTION_MS;
+  pruneVolatileLogs(cutoff);
+  const fallback = volatileLogs.get(scope) || [];
+  await db.logs.where("at").below(cutoff).delete().catch(() => {});
+  try { return [...fallback, ...await db.logs.where("[accountId+characterId]").equals([account, characterId]).sortBy("at")].filter(row => row.at >= cutoff).sort((a, b) => b.at - a.at).slice(0, 100); }
   catch { return [...fallback]; }
 }
