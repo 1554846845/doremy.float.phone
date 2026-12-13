@@ -47,13 +47,21 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
         if (!el || !parent) return { x, y };
         const pw = parent.clientWidth;
         const ph = parent.clientHeight;
-        const ew = el.offsetWidth;
-        const eh = el.offsetHeight;
+        // Use the destination size; during the CSS transition offsetWidth is
+        // still the small ball and would leave the capsule's close button offscreen.
+        const ew = expanded ? Math.min(310, Math.max(72, pw - 12)) : 72;
+        const eh = expanded ? 84 : 72;
         return {
             x: Math.max(0, Math.min(x, pw - ew)),
             y: Math.max(0, Math.min(y, ph - eh)),
         };
-    }, []);
+    }, [expanded]);
+    useEffect(() => {
+        setPos(previous => clampPos(previous.x, previous.y));
+        const resize = () => setPos(previous => clampPos(previous.x, previous.y));
+        window.addEventListener("resize", resize);
+        return () => window.removeEventListener("resize", resize);
+    }, [clampPos, player?.currentTrack?.id, hidden, player?.floatEnabled, player?.floatDismissed]);
 
     const dismissFloat = useCallback(() => {
         if (!player) return;
@@ -168,7 +176,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
         dragRef.current.active = false; dragRef.current.pointerId = null;
     }, []);
 
-    if (!player || !player.currentTrack || hidden || player.floatDismissed) return null;
+    if (!player || !player.currentTrack || hidden || player.floatDismissed || !player.floatEnabled) return null;
 
     const track = player.currentTrack;
 
@@ -194,6 +202,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
         >
+            <button type="button" className="music-float-close" aria-label="彻底关闭音乐悬浮控件" title="关闭悬浮控件，可在音乐设置中重新开启" onPointerDown={stopMusicOverlayEvent} onClick={event => { stopMusicOverlayEvent(event); player.setFloatEnabled(false); }}>×</button>
             <div className="music-float-inner">
                 {/* Cover art */}
                 <div className="music-float-cover-wrap" {...(player.isPlaying ? { "data-playing": "" } : {})}>

@@ -4,6 +4,9 @@
 "use client";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
 import { ListenInviteButton } from "./listen-invitation";
+import { MusicArtwork } from "./music-artwork";
+import { useLyricTranslation, type LyricMode } from "./use-lyric-translation";
+import { parseListenLyrics } from "@/lib/listen-together/core";
 import { guardMusicOverlayFocus, stopMusicOverlayEvent } from "@/lib/music-overlay-interaction";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -237,28 +240,10 @@ export default function MusicPlayer() {
     }, [showMusicToast]);
 
     // ── Parse LRC lyrics ──
-    const parsedLyrics = useRef<{ time: number; text: string }[]>([]);
+    const parsedLyrics = useMemo(() => ({ current: parseListenLyrics(player.currentTrack?.lyrics).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics]);
     const [activeLyricIdx, setActiveLyricIdx] = useState(-1);
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        const lrc = player.currentTrack?.lyrics || "";
-        if (!lrc) {
-            parsedLyrics.current = [];
-            return;
-        }
-        const lines: { time: number; text: string }[] = [];
-        for (const line of lrc.split("\n")) {
-            const match = line.match(/\[(\d+):(\d+(?:\.\d+)?)\](.*)/);
-            if (match) {
-                const mins = parseInt(match[1], 10);
-                const secs = parseFloat(match[2]);
-                lines.push({ time: mins * 60 + secs, text: match[3].trim() });
-            }
-        }
-        lines.sort((a, b) => a.time - b.time);
-        parsedLyrics.current = lines;
-    }, [player.currentTrack?.lyrics]);
+    const translation = useLyricTranslation(player.currentTrack);
 
     useEffect(() => {
         const lyrics = parsedLyrics.current;
@@ -271,7 +256,7 @@ export default function MusicPlayer() {
             }
         }
         setActiveLyricIdx(idx);
-    }, [player.currentTime]);
+    }, [player.currentTime, parsedLyrics]);
 
     // Auto-scroll lyrics
     useEffect(() => {
@@ -284,7 +269,7 @@ export default function MusicPlayer() {
         e.stopPropagation();
         const line = parsedLyrics.current[idx];
         if (line) player.seek(line.time);
-    }, [player]);
+    }, [player, parsedLyrics]);
 
     const [liked, setLiked] = useState(false);
     const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
@@ -492,7 +477,11 @@ export default function MusicPlayer() {
             </div>
 
             {/* Body — cover / vinyl / glow lyrics */}
-            <div className="mp-invite-row"><ListenInviteButton track={track} characterId={track.listenScope?.characterId} /></div>
+            <div className="mp-invite-row"><ListenInviteButton track={track} characterId={track.listenScope?.characterId} /><label className="mp-float-setting"><input type="checkbox" checked={player.floatEnabled} onChange={event => player.setFloatEnabled(event.target.checked)} />悬浮控件</label></div>
+            {view === "lyrics" && <div className="mp-translation-toolbar">
+                <label>歌词显示<select aria-label="歌词翻译模式" value={translation.mode} onChange={event => translation.setMode(event.target.value as LyricMode)}><option value="original">原文</option><option value="bilingual">双语对照</option><option value="chinese">中文翻译</option></select></label>
+                <small role="status">{translation.status || "首次翻译调用已配置模型，译文独立缓存"}</small>
+            </div>}
             <div className="mp-body">
                 {view === "lyrics" ? (
                     <div className="mp-lyrics-wrap" onClick={() => setView("cover")}>
@@ -500,6 +489,7 @@ export default function MusicPlayer() {
                             <div className="mp-lyrics" ref={lyricsContainerRef}>
                                 {parsedLyrics.current.map((line, i) => {
                                     const dist = Math.abs(i - activeLyricIdx);
+                                    const chinese = Object.hasOwn(translation.lines, line.text) ? translation.lines[line.text] : "";
                                     return (
                                         <div
                                             key={i}
@@ -511,7 +501,8 @@ export default function MusicPlayer() {
                                             onPointerLeave={() => { if (lyricHold.current) clearTimeout(lyricHold.current); }}
                                             onClick={(e) => { if (lyricHeld.current) { e.stopPropagation(); return; } handleLyricClick(i, e); }}
                                         >
-                                            {line.text || " "}
+                                            {translation.mode === "chinese" ? chinese || line.text || " " : line.text || " "}
+                                            {translation.mode === "bilingual" && chinese && chinese !== line.text && <small className="mp-lyric-translation">{chinese}</small>}
                                         </div>
                                     );
                                 })}
@@ -530,15 +521,7 @@ export default function MusicPlayer() {
                             <div className="music-player-vinyl-groove music-player-vinyl-groove-2" />
                             <div className="music-player-vinyl-groove music-player-vinyl-groove-3" />
                             <div className="music-player-vinyl-center">
-                                {track.coverUrl ? (
-                                    <img src={track.coverUrl} alt="" className="music-player-vinyl-cover" />
-                                ) : (
-                                    <div className="music-player-vinyl-cover-placeholder">
-                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-                                            <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                                        </svg>
-                                    </div>
-                                )}
+                                <MusicArtwork src={track.coverUrl} className="music-player-vinyl-cover" />
                             </div>
                             <div className="music-player-vinyl-dot" />
                         </div>
@@ -552,15 +535,7 @@ export default function MusicPlayer() {
                 ) : (
                     <div className="mp-cover-area" onClick={() => setView("lyrics")}>
                         <div className="mp-cover" {...(player.isPlaying ? {} : { "data-paused": "" })}>
-                            {track.coverUrl ? (
-                                <img src={track.coverUrl} alt="" />
-                            ) : (
-                                <div className="mp-cover-placeholder">
-                                    <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1">
-                                        <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                                    </svg>
-                                </div>
-                            )}
+                            <MusicArtwork src={track.coverUrl} className="mp-artwork" />
                         </div>
                         <div className="mp-lyric-peek">
                             {activeLyricText ? (

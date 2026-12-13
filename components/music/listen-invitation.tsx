@@ -15,7 +15,13 @@ import { MusicArtwork } from "./music-artwork";
 
 export function ListenInviteButton(input: Omit<ListenInvitation, "accountId"> & { className?: string }) {
   const { className, ...request } = input;
-  return <button type="button" className={className || "lt-invite-button"} onPointerDown={stopMusicOverlayEvent} onClick={event => { stopMusicOverlayEvent(event); requestListenInvitation(request); }}><Headphones size={16} /><span>邀请一起听</span></button>;
+  const account = loadActiveAccountId();
+  const state = useLiveQuery(async () => {
+    if (!account) return null;
+    try { return { account, cfg: await loadListenSettings(account) }; } catch { return null; }
+  }, [account]);
+  const together = state?.account === account && state.cfg.together && (!input.characterId || input.characterId === state.cfg.characterId);
+  return <button type="button" data-together={together} className={className || "lt-invite-button"} onPointerDown={stopMusicOverlayEvent} onClick={event => { stopMusicOverlayEvent(event); requestListenInvitation(request); }}><Headphones size={16} /><span>{together ? "双人连线 · 单独听设置" : "邀请一起听"}</span></button>;
 }
 
 export default function ListenInvitationOverlay() {

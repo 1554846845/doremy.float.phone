@@ -25,6 +25,8 @@ function load(file, mocks = {}, extra = {}) {
   return module.exports;
 }
 const core = load("lib/listen-together/core.ts");
+const queueHelpers = load("lib/music-queue.ts");
+const artworkHelpers = load("lib/music-artwork.ts");
 const db = load("lib/listen-together/storage.ts", { dexie: Dexie, "../account-client": { loadActiveAccountId: () => account }, "./types": core });
 const runtime = load("lib/listen-together/runtime.ts", { "../account-client": { loadActiveAccountId: () => account }, "./core": core });
 const api = load("lib/listen-together/kugou.ts", { "./core": core, "./storage": db });
@@ -33,6 +35,12 @@ const other = { accountId: account, characterId: "other" };
 const cfg = { ...db.DEFAULT_LISTEN_SETTINGS, baseUrl: "https://music.test", characterId: "mio", together: true };
 const hash = "A".repeat(32);
 const track = api.toKugouTrack({ hash, songname: "夜行", singername: "Test", duration: 200 }, scope);
+const secondTrack = { ...track, id: "second" }; const thirdTrack = { ...track, id: "third" };
+const songQueue = queueHelpers.playlistQueue([track, secondTrack, thirdTrack, track], "second");
+assert.deepEqual(Array.from(songQueue, t => t.id), [track.id, "second", "third"]);
+assert.equal(songQueue[queueHelpers.adjacentMusicIndex(3, 1, "sequence")].id, "third");
+for (const random of [0, 0.2, 0.5, 0.99]) assert.notEqual(queueHelpers.adjacentMusicIndex(3, 1, "shuffle", 1, () => random), 1, "shuffle cannot immediately repeat the current song");
+assert.throws(() => queueHelpers.playlistQueue([track], "missing"), /不在/);
 track.lyrics = "[00:08.00]开场\n[00:30.00]想听这一句\n[00:33.00]第二句\n[01:10.00]想听这一句\n[01:13.00]第二句";
 const credential = (owner, userid) => ({ id: db.credentialKey(account, owner), accountId: account, owner, baseUrl: cfg.baseUrl, userid, token: `token-${userid}`, cookie: `userid=${userid};token=token-${userid};dfid=device-${userid}`, revision: randomUUID(), nickname: userid });
 await db.listenDb.delete();
@@ -149,8 +157,45 @@ await db.saveListenSettings(account, { ...cfg, noteApiId: "__disabled__", audioM
 await notes.ensureListenNote(scope, { ...textOnlyTrack, id: `kugou_${"C".repeat(32)}` }, "");
 assert.equal(modelCalls, 4, "explicitly disabled analysis must not spend quota");
 
+// Explicit lyric translation: exact row alignment, durable replay and cancellation.
+let translationCalls = 0; let translationReply;
+const translator = load("lib/listen-together/translation.ts", {
+  "../settings-storage": { loadApiConfigs: () => configs, loadBindingConfig: () => ({}), resolveBinding: () => ({ apiConfigId: "model" }) },
+  "../llm-provider-adapter": { buildProviderRequest: (_config, _preset, messages) => ({ providerKind: "openai-compatible", body: { messages } }), parseProviderResponse: (_kind, value) => ({ content: value.content }) },
+  "../llm-http": { fetchLlmPayload: async payload => {
+    translationCalls++;
+    if (translationReply) return translationReply(payload);
+    const input = JSON.parse(payload.body.messages[0].content.split("\n").at(-1));
+    return Response.json({ content: JSON.stringify({ lines: input.map(row => ({ index: row.index, zh: `译文${row.index}` })) }) });
+  } }, "./core": core, "./storage": db,
+});
+await db.saveListenSettings(account, { ...cfg, together: false });
+const foreignTrack = { ...track, lyrics: "[00:01]Hello\n[00:02]こんにちは\n[00:03]Hello" };
+const translated = await translator.translateMusicLyrics(scope, foreignTrack);
+assert.equal(translated.Hello, "译文0"); assert.equal(translated["こんにちは"], "译文1");
+await translator.translateMusicLyrics(scope, foreignTrack); assert.equal(translationCalls, 1, "replay uses translation cache");
+await assert.rejects(translator.translateMusicLyrics(other, foreignTrack), /变更/);
+let finishTranslation; let startedTranslation;
+const translationStarted = new Promise(resolve => { startedTranslation = resolve; });
+translationReply = () => new Promise(resolve => { finishTranslation = resolve; startedTranslation(); });
+const cancelledTranslation = new AbortController();
+const lateTrack = { ...foreignTrack, id: "late-translation" };
+const lateTranslation = translator.translateMusicLyrics(scope, lateTrack, cancelledTranslation.signal);
+await translationStarted; cancelledTranslation.abort(); finishTranslation(Response.json({ content: JSON.stringify({ lines: [{ index: 0, zh: "晚到" }, { index: 1, zh: "晚到" }] }) }));
+await assert.rejects(lateTranslation, /取消/);
+assert.equal(await db.listenDb.translations.get(translator.translationId(scope, lateTrack)), undefined);
+translationReply = async () => Response.json({ content: JSON.stringify({ lines: [{ index: 0, zh: "漏行" }] }) });
+await assert.rejects(translator.translateMusicLyrics(scope, lateTrack), /行数/);
+assert.equal(await db.listenDb.translations.get(translator.translationId(scope, lateTrack)), undefined);
+await db.saveListenSettings(account, { ...cfg, noteApiId: "__disabled__" });
+
 runtime.updateListenSnapshot({ scope, track, playing: true, seconds: 31, duration: 200, updatedAt: Date.now() });
 assert.match(runtime.buildListenContext("mio"), /31.0秒/); assert.equal(runtime.buildListenContext("other"), "");
+runtime.cacheListenNote({ ...both.find(Boolean), impression: "LONG_PRIVATE_NOTE_DO_NOT_INJECT", mood: "LONG_MOOD" });
+assert.ok(!runtime.buildListenContext("mio").includes("LONG_PRIVATE_NOTE"));
+assert.ok(runtime.buildListenContext("mio").length < 600);
+runtime.updateListenSnapshot(null); assert.equal(runtime.buildListenContext("mio"), "", "solo mode carries no music context");
+runtime.updateListenSnapshot({ scope, track, playing: true, seconds: 31, duration: 200, updatedAt: Date.now() });
 account = "phone-b"; assert.equal(runtime.getListenSnapshot(), null); account = "phone-a";
 
 // Character writes degrade to local pending remarks; never claim a failed remote write succeeded.
@@ -233,6 +278,7 @@ assert.equal(input.blurred, false, "an intentional tap on the composer remains u
 let failedArtwork = "";
 const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
 const artwork = load("components/music/music-artwork.tsx", {
+  "@/lib/music-artwork": artworkHelpers,
   react: { useState: () => [failedArtwork, value => { failedArtwork = value; }] },
   "react/jsx-runtime": jsx, "lucide-react": { Music2: () => null, UserRound: () => null },
 });
@@ -243,6 +289,15 @@ cover.props.onError();
 assert.equal(artwork.MusicArtwork({ src: "http://cover.test/{size}/broken.jpg" }).type, "span");
 assert.equal(artwork.MusicArtwork({ src: "https://cover.test/next.jpg" }).type, "img");
 assert.equal(artwork.MusicArtwork({ src: "" }).type, "span");
+assert.equal(artworkHelpers.normalizeMusicArtwork("//cover.test/{size}/x.jpg"), "https://cover.test/400/x.jpg");
+
+// Permanent close survives song changes/reload and is scoped to this phone account.
+const floatPrefs = new Map();
+const floatSettings = load("lib/music-float-settings.ts", { "./kv-db": { kvGet: key => floatPrefs.get(key), kvSet: (key, value) => floatPrefs.set(key, value) }, "./account-client": { loadActiveAccountId: () => account } });
+floatSettings.saveMusicFloatEnabled(false); assert.equal(floatSettings.loadMusicFloatEnabled(), false);
+account = "phone-b"; assert.equal(floatSettings.loadMusicFloatEnabled(), true);
+account = "phone-a"; assert.equal(floatSettings.loadMusicFloatEnabled(), false);
+floatSettings.saveMusicFloatEnabled(true); assert.equal(floatSettings.loadMusicFloatEnabled(), true);
 
 // A lifetime Web Lock survives a throttled tab's IDB lease expiry.
 await db.releaseLease(`player:${account}`, "player-one");
@@ -297,5 +352,63 @@ await advance(80, { seeking: false }); assert.equal(samples.length, 1);
 await advance(81); assert.equal(samples.length, 2); assert.equal(samples[1].play, false);
 doc.hidden = true; doc.dispatchEvent(new Event("visibilitychange")); assert.equal(audio.paused, true, "WebViews without a lifetime mutex pause when hidden");
 cleanup.forEach(fn => fn?.()); sampledPlayer.releaseListenPlayer();
+
+// Exercise the real MusicProvider callbacks with an event-driven audio element.
+const hooks = []; let hookIndex = 0; let effectsToRun = []; let liveBridge; let realAudio; let soloNotes = 0;
+const reactHarness = {
+  createContext: () => ({ Provider: "provider" }), useContext: () => null,
+  useState: initial => { const index = hookIndex++; if (!(index in hooks)) hooks[index] = typeof initial === "function" ? initial() : initial; return [hooks[index], next => { hooks[index] = typeof next === "function" ? next(hooks[index]) : next; }]; },
+  useRef: initial => { const index = hookIndex++; return hooks[index] ||= { current: initial }; },
+  useCallback: fn => fn, useMemo: fn => fn(),
+  useEffect: (fn, dependencies) => {
+    const index = hookIndex++; const old = hooks[index];
+    if (!old || dependencies?.some((value, i) => !Object.is(value, old.dependencies?.[i]))) {
+      hooks[index] = { dependencies, cleanup: old?.cleanup };
+      effectsToRun.push(() => { hooks[index].cleanup?.(); hooks[index].cleanup = fn(); });
+    }
+  },
+};
+class QueueAudio {
+  constructor() { realAudio = this; this.handlers = new Map(); this.paused = true; this.currentTime = 0; this.duration = 200; this.readyState = 1; this.src = ""; }
+  get currentSrc() { return this.src; }
+  addEventListener(name, fn) { this.handlers.set(name, fn); }
+  play() { this.paused = false; this.handlers.get("play")?.(); return Promise.resolve(); }
+  pause() { this.paused = true; this.handlers.get("pause")?.(); }
+}
+const musicProvider = load("lib/music-context.tsx", {
+  react: reactHarness, "react/jsx-runtime": jsx,
+  "./music-storage": { getAudioBlob: async () => null, markTrackPlayed: async () => {} },
+  "./music-service": {}, "./kv-db": { kvGet: () => null, kvSet: () => {}, registerKvMigration: () => {} },
+  "./account-client": { loadActiveAccountId: () => account },
+  "./listen-together/kugou": { resolveKugouAudio: async (_scope, song) => ({ track: song, url: "https://audio.test/full.mp3", urls: ["https://audio.test/full.mp3"] }) },
+  "./listen-together/notes": { ensureListenNote: async () => { soloNotes++; } },
+  "./listen-together/storage": db,
+  "./listen-together/player": { claimListenPlayer: async () => {}, releaseListenPlayer: () => {}, useListenRuntime: () => {}, recordListenLoop: async () => {} },
+  "./music-control-bridge": { registerMusicControlBridge: bridge => { liveBridge = bridge; } },
+  "./music-queue": queueHelpers, "./music-float-settings": floatSettings,
+}, { Audio: QueueAudio });
+let controls;
+function renderMusic() {
+  hookIndex = 0; effectsToRun = [];
+  controls = musicProvider.MusicProvider({ children: null }).props.value;
+  effectsToRun.forEach(fn => fn());
+}
+await db.saveListenSettings(account, { ...cfg, together: false });
+renderMusic();
+assert.equal((await liveBridge.playPlaylist([track, secondTrack, thirdTrack], "second")).ok, true);
+renderMusic();
+assert.deepEqual(Array.from(liveBridge.getState().queue, song => song.id), [track.id, "second", "third"]);
+assert.equal(liveBridge.getState().currentTrack.id, "second");
+realAudio.handlers.get("loadedmetadata")();
+await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(soloNotes > 0, "solo playback still generates independent notes");
+realAudio.handlers.get("ended")(); await new Promise(resolve => setTimeout(resolve, 20)); renderMusic();
+assert.equal(liveBridge.getState().currentTrack.id, "third", "the audio ended event advances through the full playlist");
+controls.setPlayMode("shuffle"); renderMusic();
+liveBridge.next(); await new Promise(resolve => setTimeout(resolve, 20)); renderMusic();
+assert.notEqual(liveBridge.getState().currentTrack.id, "third", "actual shuffle next never repeats the current track");
+controls.setFloatEnabled(false); renderMusic();
+assert.equal(controls.floatEnabled, false); assert.equal(realAudio.paused, false, "permanent overlay close keeps music playing");
+await liveBridge.playTrack(track); renderMusic(); assert.equal(controls.floatEnabled, false, "a new song does not reopen disabled floating controls");
+for (const hook of hooks) hook?.cleanup?.();
 await db.listenDb.delete();
 console.log("Listen together: account cookies, stale requests, role ownership, lifetime/IDB locks, real playback/seek/pause/stall/midnight stats, audio/lyrics notes, replay cache, isolated context and remote-write fallback passed.");
