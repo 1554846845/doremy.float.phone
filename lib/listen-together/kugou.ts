@@ -1,5 +1,6 @@
 import type { KugouTrack, ListenScope } from "./core";
-import { scopeKey } from "./core";
+import { scopeKey, parseListenLyrics } from "./core";
+import { readKugouLyrics } from "./lyric-content";
 import { assertAccount, credentialKey, listenDb, loadListenSettings, saveCredential, validateCredential, withListenLock, type Credential } from "./storage";
 
 type Data = Record<string, unknown>;
@@ -165,10 +166,19 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
   }
   if (!url) throw new Error(`没有完整音频直链：${lastError}；请确认主号 VIP、版权和设备验证状态`);
   let lyrics = track.lyrics || "";
-  if (!lyrics) try {
-    const candidates = findRows(await kugouRequest(ctx, "/search/lyric", { hash: track.kugou.hash }, signal));
-    const candidate = candidates[0];
-    if (candidate) { const result = await kugouRequest(ctx, "/lyric", { id: candidate.id, accesskey: candidate.accesskey, fmt: "lrc", decode: true }, signal); lyrics = str(result.decodeContent || object(result.data).decodeContent); }
+  if (!parseListenLyrics(lyrics).length) try {
+    const candidates = findRows(await kugouRequest(ctx, "/search/lyric", {
+      hash: track.kugou.hash, album_audio_id: audioId || "", duration: Math.round(track.duration * 1000),
+      keywords: `${track.artist} - ${track.title}`,
+    }, signal));
+    for (const candidate of candidates.slice(0, 5)) {
+      if (signal?.aborted) break;
+      try {
+        const result = await kugouRequest(ctx, "/lyric", { id: candidate.id, accesskey: candidate.accesskey, fmt: "lrc", decode: true }, signal);
+        const fetched = readKugouLyrics(result);
+        if (parseListenLyrics(fetched).length) { lyrics = fetched; break; }
+      } catch { /* A failed candidate must not prevent trying the next recording. */ }
+    }
   } catch { /* Playback remains usable without lyrics. */ }
   await assertKugouContext(ctx);
   return { url, urls, track: { ...track, lyrics, coverUrl, kugou: { ...track.kugou, audioId } } };

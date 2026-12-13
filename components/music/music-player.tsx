@@ -241,7 +241,8 @@ export default function MusicPlayer() {
     }, [showMusicToast]);
 
     // ── Parse LRC lyrics ──
-    const parsedLyrics = useMemo(() => ({ current: (player.currentTrack?.kugou ? uniqueLyricCredits(parseListenLyrics(player.currentTrack?.lyrics)) : parseListenLyrics(player.currentTrack?.lyrics)).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics, player.currentTrack?.kugou]);
+    const parsedLyrics = useMemo(() => ({ current: parseListenLyrics(player.currentTrack?.lyrics).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics]);
+    const displayedLyrics = useMemo(() => new Set(player.currentTrack?.kugou ? uniqueLyricCredits(parsedLyrics.current) : parsedLyrics.current), [parsedLyrics, player.currentTrack?.kugou]);
     const [activeLyricIdx, setActiveLyricIdx] = useState(-1);
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
     const translation = player.lyricTranslation;
@@ -495,6 +496,7 @@ export default function MusicPlayer() {
                                         <div
                                             key={i}
                                             className="mp-lyric-line"
+                                            style={displayedLyrics.has(line) ? undefined : { display: "none" }}
                                             {...(i === activeLyricIdx ? { "data-active": "" } : dist === 1 ? { "data-near": "" } : {})}
                                             onPointerDown={() => { lyricHeld.current = false; lyricHold.current = setTimeout(() => { if (player.currentTrack?.listenScope) { lyricHeld.current = true; quoteListenLyric(player.currentTrack.listenScope, player.currentTrack, line.text, line.time); } }, 550); }}
                                             onPointerUp={() => { if (lyricHold.current) clearTimeout(lyricHold.current); }}

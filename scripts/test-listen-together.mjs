@@ -29,7 +29,9 @@ const queueHelpers = load("lib/music-queue.ts");
 const artworkHelpers = load("lib/music-artwork.ts");
 const db = load("lib/listen-together/storage.ts", { dexie: Dexie, "../account-client": { loadActiveAccountId: () => account }, "./types": core });
 const runtime = load("lib/listen-together/runtime.ts", { "../account-client": { loadActiveAccountId: () => account }, "./core": core });
-const api = load("lib/listen-together/kugou.ts", { "./core": core, "./storage": db });
+const lyricContent = load("lib/listen-together/lyric-content.ts", { "./core": core }, { atob, TextDecoder });
+const lyricDisplay = load("lib/listen-together/lyric-display.ts");
+const api = load("lib/listen-together/kugou.ts", { "./core": core, "./storage": db, "./lyric-content": lyricContent });
 const scope = { accountId: account, characterId: "mio" };
 const other = { accountId: account, characterId: "other" };
 const cfg = { ...db.DEFAULT_LISTEN_SETTINGS, baseUrl: "https://music.test", characterId: "mio", together: true };
@@ -106,6 +108,27 @@ transport = async (url, init) => {
 assert.equal((await api.kugouPlaylistTracks(scope, "user", "7"))[0].kugou.audioId, "456");
 assert.equal((await api.resolveKugouAudio(scope, track)).url, "https://cdn.test/full.mp3");
 assert.ok(audioCalls.every(c => c.body.cookie.includes("userid=11")), "fallback never borrows character credentials");
+
+// Missing/invalid lyrics must recover through the real fetch -> parse path.
+const originalLrc = "[00:00.00]作曲：Test\n[00:00.50]作曲：Test\n[00:01.00]Hello\n[00:02.00]Hello\n[00:03.00]また会おう";
+for (const response of [{ decodeContent: originalLrc }, { data: { decodeContent: originalLrc } }, { content: Buffer.from(originalLrc).toString("base64") }]) {
+  const lyricCalls = [];
+  transport = async (url, init) => {
+    const body = JSON.parse(init.body); lyricCalls.push({ url, body });
+    if (url.endsWith("/song/url/auth/merge")) return Response.json({ status: 1, data: { url: "https://cdn.test/full.mp3" } });
+    if (url.endsWith("/search/lyric")) return Response.json({ status: 1, candidates: [{ id: "bad", accesskey: "key" }, { id: "good", accesskey: "key" }] });
+    if (url.endsWith("/lyric")) return Response.json(body.id === "bad" ? { status: 1, decodeContent: "" } : { status: 1, ...response });
+    throw new Error("Unexpected lyric request");
+  };
+  const resolved = await api.resolveKugouAudio(scope, { ...track, lyrics: "[ar:Test]" });
+  assert.equal(resolved.track.lyrics, originalLrc);
+  const timeline = core.parseListenLyrics(resolved.track.lyrics);
+  assert.equal(timeline.length, 5, "translation receives every original timestamp");
+  assert.equal(lyricDisplay.uniqueLyricCredits(timeline).length, 4, "only repeated credits are hidden");
+  assert.equal(lyricDisplay.uniqueLyricCredits(timeline).filter(line => line.text === "Hello").length, 2, "repeated song lyrics survive");
+  assert.equal(lyricCalls.filter(call => new URL(call.url).pathname === "/lyric").length, 2);
+  assert.ok(lyricCalls.every(call => call.body.cookie.includes("userid=11")));
+}
 
 // The user's existing same-name list and favorites must never be adopted.
 const collectionCalls = []; let dedicatedCreated = false; let hasSong = false;
