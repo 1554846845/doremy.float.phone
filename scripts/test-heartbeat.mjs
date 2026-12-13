@@ -71,7 +71,10 @@ class FakeDexie {
       this[name] = {
         get: async id => clone(rows.get(id)), put: async row => rows.set(row.id, clone(row)),
         bulkDelete: async ids => ids.forEach(id => rows.delete(id)),
-        where: () => ({ equals: ([account, character]) => ({ sortBy: async () => [...rows.values()].filter(r => r.accountId === account && r.characterId === character).sort((a, b) => a.at - b.at) }) }),
+        where: () => ({
+          equals: ([account, character]) => ({ sortBy: async () => [...rows.values()].filter(r => r.accountId === account && r.characterId === character).sort((a, b) => a.at - b.at) }),
+          below: cutoff => ({ delete: async () => { for (const [id, row] of rows) if (row.at < cutoff) rows.delete(id); } }),
+        }),
       };
     }
   } }; }

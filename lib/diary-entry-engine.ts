@@ -126,3 +126,12 @@ export async function previewDiaryEntryPromptPayload(
     presetName: resolved.preset?.name ?? "默认预设",
   };
 }
+
+export async function generateDiaryAnnotation(entry: DiaryEntry): Promise<string> {
+  const resolved = await resolveDiaryEntryGeneration(entry.characterId, [entry]);
+  resolved.messages.push({ role: "user", content: `请以${resolved.character.name}的身份，在这篇日记的页边回应用户批注。仅输出一段自然的批注正文，不重写日记，不输出JSON。日记：${entry.title}\n${entry.body}\n批注对话：${JSON.stringify((entry.annotations || []).slice(-20))}` });
+  const raw = await sendLLMRequest(resolved.apiConfig, resolved.preset, resolved.messages, resolved.regexes, { characterName: resolved.character.name, userName: resolved.userName }, { appId: "diary", appTags: ["diary", "annotation"] });
+  const content = raw.trim().slice(0, 2000);
+  if (!content) throw new Error("角色没有返回批注，请重试。");
+  return content;
+}

@@ -1,4 +1,5 @@
 "use client";
+import { smoothStrokePath } from "@/lib/smooth-stroke";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, Plus } from "lucide-react";
@@ -548,8 +549,8 @@ export function PhotoWallCanvas({ photos, selectedId, onSelect, onChangePlacemen
         style={{ zIndex: 9999, pointerEvents: "none", touchAction: "none", overflow: "visible" }}>
         {mode === "doodle" && !readOnly && <rect x="0" y="0" width="100" height="100" fill="transparent" />}
         {wallDoodles.filter(doodle => doodle.kind === "stroke").map(doodle =>
-          <polyline key={doodle.id} points={doodle.points.map(point => (point.x * 100) + "," + (point.y * 100)).join(" ")} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.6, doodle.width / 2)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>)}
-        {mode === "doodle" && wallStrokeRef.current && draftPoints.length > 1 && <polyline points={draftPoints.map(point => (point.x * 100) + "," + (point.y * 100)).join(" ")} fill="none" stroke={brushColor} strokeWidth={Math.max(0.6, brushWidth / 2)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>}
+          <path key={doodle.id} d={smoothStrokePath(doodle.points)} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.6, doodle.width / 2)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>)}
+        {mode === "doodle" && wallStrokeRef.current && draftPoints.length > 1 && <path d={smoothStrokePath(draftPoints)} fill="none" stroke={brushColor} strokeWidth={Math.max(0.6, brushWidth / 2)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>}
       </svg>
       {/* 贴纸用独立 HTML 图层：固定宽高比，不随画布宽高比拉伸。 */}
       <div className="pointer-events-none absolute inset-0" style={{ zIndex: 10000 }} aria-hidden="true">
@@ -815,8 +816,8 @@ function WallPhotoFrame({ photo, placement, canvasZoom, selected, flipped, place
 
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 z-10 h-full w-full" style={{ overflow: "visible" }}>
         {visibleDoodles.filter(doodle => doodle.kind === "stroke").map(doodle =>
-          <polyline key={doodle.id} points={doodle.points.map(point => String(point.x * 100) + "," + String(point.y * 100)).join(" ")} fill="none" stroke={doodle.color} strokeWidth={doodle.width} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
-        {drawingIsEnabled && draftPoints.length > 1 && <polyline points={draftPoints.map(point => String(point.x * 100) + "," + String(point.y * 100)).join(" ")} fill="none" stroke="#c2705a" strokeWidth={3} strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+          <path key={doodle.id} d={smoothStrokePath(doodle.points)} fill="none" stroke={doodle.color} strokeWidth={doodle.width} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
+        {drawingIsEnabled && draftPoints.length > 1 && <path d={smoothStrokePath(draftPoints)} fill="none" stroke="#c2705a" strokeWidth={3} strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
       </svg>
 
 

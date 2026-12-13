@@ -10,6 +10,7 @@ class HeartbeatDatabase extends Dexie {
   constructor() {
     super("AiPhoneHeartbeatDB");
     this.version(1).stores({ configs: "id", states: "id", logs: "id,[accountId+characterId]" });
+    this.version(2).stores({ configs: "id", states: "id", logs: "id,[accountId+characterId],at" });
   }
 }
 const db = new HeartbeatDatabase();
@@ -82,6 +83,7 @@ export async function appendHeartbeatLog(account: string, characterId: string, s
   const scope = key(account, characterId);
   const entry: HeartbeatLog = { id: crypto.randomUUID(), accountId: account, characterId, at: Date.now(), status, reason: reason.slice(0, 500), detail: detail.slice(0, 1600) };
   try { await db.transaction("rw", db.logs, async () => {
+    await db.logs.where("at").below(Date.now() - 3 * 86400000).delete();
     await db.logs.put(entry);
     const rows = await db.logs.where("[accountId+characterId]").equals([account, characterId]).sortBy("at");
     await db.logs.bulkDelete(rows.slice(0, Math.max(0, rows.length - 100)).map(row => row.id));
@@ -94,7 +96,8 @@ export async function appendHeartbeatLog(account: string, characterId: string, s
 }
 export async function loadHeartbeatLogs(account: string, characterId: string): Promise<HeartbeatLog[]> {
   const scope = key(account, characterId);
-  const fallback = volatileLogs.get(scope) || [];
+  const fallback = (volatileLogs.get(scope) || []).filter(row => row.at >= Date.now() - 3 * 86400000);
+  await db.logs.where("at").below(Date.now() - 3 * 86400000).delete().catch(() => {});
   try { return [...fallback, ...await db.logs.where("[accountId+characterId]").equals([account, characterId]).sortBy("at")].sort((a, b) => b.at - a.at).slice(0, 100); }
   catch { return [...fallback]; }
 }

@@ -1,4 +1,6 @@
 "use client";
+import { smoothStrokePath } from "@/lib/smooth-stroke";
+import { DuetDrawingApp } from "@/components/duet-drawing-app";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Camera, Check, Download, Feather, Heart, ImagePlus, LoaderCircle, Plus, Sparkles, Trash2, X } from "lucide-react";
@@ -215,7 +217,7 @@ function CreationLayerPreview({ photo, doodles, label, side, onOpen }: { photo?:
       : src ? <img src={src} alt={photo?.title || label} loading="lazy" className="h-full w-full object-contain"/> : <div className="grid h-full place-items-center px-2 text-center text-[11px] text-[#9b8774]">{photo ? "照片暂不可读取" : "照片墙自由画布"}</div>}
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
       {doodles.map(doodle => doodle.kind === "stroke"
-        ? <polyline key={doodle.id} points={doodle.points.map(point => (point.x * 100) + "," + (point.y * 100)).join(" ")} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.65, doodle.width / 3)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+        ? <path key={doodle.id} d={smoothStrokePath(doodle.points)} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.65, doodle.width / 3)} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
         : <g key={doodle.id}><DoodleMark doodle={doodle} size={9}/></g>)}
     </svg>
   </div>;
@@ -239,13 +241,14 @@ function PhotoThumbnail({ photo, onOpen }: { photo: PhotoWallPhoto; onOpen: () =
     <div className="relative aspect-square overflow-hidden bg-[#e9e3d8]">
       {src ? <img src={src} alt={photo.title} loading="lazy" className="h-full w-full object-contain transition duration-500 group-hover:scale-[1.01]" /> : <div className="grid h-full place-items-center text-[#9c907f]"><ImagePlus size={25}/></div>}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" style={{overflow:"visible"}}>
-        {(photo.doodles ?? []).map(doodle => doodle.kind === "stroke" ? <polyline key={doodle.id} points={doodle.points.map(point=>`${point.x*100},${point.y*100}`).join(" ")} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.8,doodle.width/2)} strokeLinecap="round" strokeLinejoin="round"/> : <g key={doodle.id}><DoodleMark doodle={doodle} size={12}/></g>)}
+        {(photo.doodles ?? []).map(doodle => doodle.kind === "stroke" ? <path key={doodle.id} d={smoothStrokePath(doodle.points)} fill="none" stroke={doodle.color} strokeWidth={Math.max(0.8,doodle.width/2)} strokeLinecap="round" strokeLinejoin="round"/> : <g key={doodle.id}><DoodleMark doodle={doodle} size={12}/></g>)}
       </svg>
       
     </div>
   </button>;
 }
 export function PhotoWallApp({ onClose, onNotice }: Props) {
+  const [drawingOpen, setDrawingOpen] = useState(false);
   const recordPhotoWallMemory = useCallback((summary: string, characterId?: string) => {
     try {
       const ids = characterId ? [characterId] : loadCharacters().map(character => character.id);
@@ -1678,6 +1681,7 @@ export function PhotoWallApp({ onClose, onNotice }: Props) {
     setEditCapturedAt(formatDateTimeInput(photo.capturedAt));
   };
 
+  if (drawingOpen) return <DuetDrawingApp onBack={() => setDrawingOpen(false)} onNotice={onNotice} />;
   return <div className="photo-wall-app pointer-events-auto isolate absolute inset-0 z-[1000] flex min-w-0 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,#fffdf8_0%,#f4f0e7_58%,#e9e1d4_100%)] text-[#51483d]" style={{ fontFamily: '"Noto Serif SC", "Songti SC", serif' }}>
     <header
       className="relative z-10 flex shrink-0 items-center gap-3 border-b border-[#ded5c7]/80 bg-white/75 px-4 pb-3 shadow-[0_8px_28px_rgba(94,76,53,.06)] backdrop-blur-xl"
@@ -1694,6 +1698,7 @@ export function PhotoWallApp({ onClose, onNotice }: Props) {
     </header>
 
     {wallView !== "settings" && <nav className="absolute bottom-0 left-0 right-0 z-20 flex shrink-0 items-center justify-center gap-7 border-t border-[#d8c4b4] bg-[#f8f0e6]/96 px-3 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 backdrop-blur">
+      <button type="button" className="shrink-0 py-2 text-sm" onClick={() => setDrawingOpen(true)}>双人画板</button>
       <button type="button" onClick={() => setWallView("panorama")} className={`border-b-2 px-1 py-2 text-sm ${wallView==="panorama"?"border-[#87565b] text-[#87565b]":"border-transparent text-[#85735f]"}`}>全景墙</button>
       <button type="button" onClick={() => setWallView("timeline")} className={`border-b-2 px-1 py-2 text-sm ${wallView==="timeline"?"border-[#87565b] text-[#87565b]":"border-transparent text-[#85735f]"}`}>时间轴</button>
       <button type="button" onClick={() => { setWallView("album"); setActiveAlbumId(null); setAlbumEditMode(false); }} className={`border-b-2 px-1 py-2 text-sm ${wallView==="album"?"border-[#87565b] text-[#87565b]":"border-transparent text-[#85735f]"}`}>相册</button>

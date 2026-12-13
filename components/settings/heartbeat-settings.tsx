@@ -27,11 +27,18 @@ export function HeartbeatSettings() {
   const [config, setConfig] = useState<HeartbeatConfig>(DEFAULT_CONFIG);
   const [role, setRole] = useState<RoleConfig>(normalizeRole());
   const [state, setState] = useState<HeartbeatState | null>(null);
+  const [showAllLogs, setShowAllLogs] = useState(false);
   const [logs, setLogs] = useState<HeartbeatLog[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const generation = useRef(0);
+  const logGroups: HeartbeatLog[][] = [];
+  for (const log of logs) {
+    const previous = logGroups[logGroups.length - 1];
+    if (log.status === "pass" && previous?.[0].status === "pass") previous.push(log);
+    else logGroups.push([log]);
+  }
   const selected = characters.find(c => c.id === characterId);
   const personality = selected?.personality || selected?.persona || "";
 
@@ -45,7 +52,7 @@ export function HeartbeatSettings() {
   }, []);
   useEffect(() => {
     const epoch = ++generation.current;
-    setReady(false); setState(null); setLogs([]); setError("");
+    setReady(false); setState(null); setLogs([]); setError(""); setShowAllLogs(false);
     void (async () => {
       try {
         const global = await loadHeartbeatConfig(account.id);
@@ -151,10 +158,12 @@ export function HeartbeatSettings() {
       <p className="text-xs opacity-70">日期：{state?.day || "尚未运行"} · 发言 {state?.spoken || 0}/{config.dailyLimit} · 后台动作 {state?.actions || 0}/{role.dailyActionLimit}</p>
       {state?.memory && <details><summary className="text-xs cursor-pointer">该角色的心跳记忆</summary><p className="text-sm whitespace-pre-wrap mt-2">{state.memory}</p></details>}
       {!logs.length && <p className="text-sm opacity-60">暂无记录。启用后会记录每次 tick 或合并事件的发言、静默、拦截与异常。</p>}
-      <div className="space-y-3">{logs.map(log => <article key={log.id} className="border-t pt-2 text-xs">
+      <div className="space-y-3">{(showAllLogs ? logGroups : logGroups.slice(0, 12)).map(group => { const log = group[0]; return <article key={log.id} className="border-t pt-2 text-xs">
         <div className="flex justify-between gap-2 opacity-70"><time>{new Date(log.at).toLocaleString("zh-CN")}</time><span>{statusLabels[log.status]}</span></div>
-        <p className="mt-1">{reasons[log.reason] || log.reason}</p>{log.detail && <p className="whitespace-pre-wrap opacity-70 mt-1">{log.detail}</p>}
-      </article>)}</div>
+        {group.length > 1 ? <details><summary>连续礼让 / pass · {group.length} 次（{new Date(group[group.length - 1].at).toLocaleTimeString("zh-CN")} — {new Date(log.at).toLocaleTimeString("zh-CN")}）</summary>{group.map(row => <p key={row.id} className="mt-1">{new Date(row.at).toLocaleTimeString("zh-CN")} · {reasons[row.reason] || row.reason} {row.detail}</p>)}</details> : <><p className="mt-1">{reasons[log.reason] || log.reason}</p>{log.detail && <p className="whitespace-pre-wrap opacity-70 mt-1">{log.detail}</p>}</>}
+      </article>; })}</div>
+      {logGroups.length > 12 && <button className="text-xs underline" onClick={() => setShowAllLogs(v => !v)}>{showAllLogs ? "收起，只看最近 12 条" : `展开其余 ${logGroups.length - 12} 条`}</button>}
+      <p className="text-xs opacity-60">流水日志保留 3 天，自动清理。</p>
     </section>
     <p className="text-xs opacity-60">在页面存活时运行，不补发休眠期间的旧事件。小红书互动限于小手机内的站内数据。缺失实时歌词时如实留空；副歌按重复歌词或明确段落识别，间奏按歌词时间间隔识别。浏览器不支持 Web Locks 时安全暂停。动作或发言提交前先预留额度，异常中断可能消耗一次额度，以避免重复执行。</p>
   </div>;

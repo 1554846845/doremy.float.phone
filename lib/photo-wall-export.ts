@@ -1,3 +1,4 @@
+import { smoothStrokePath } from "./smooth-stroke";
 import { loadMediaObjectUrl } from "@/lib/media-cache-storage";
 import { fallbackPlacement } from "@/components/photo-wall/photo-wall-canvas";
 import { downloadFile } from "@/lib/download-utils";
@@ -213,14 +214,7 @@ async function renderPhotoWallCanvas(photos: PhotoWallPhoto[], options: ExportOp
         context.lineWidth = doodle.width * (frameWidth / 260);
         context.lineCap = "round";
         context.lineJoin = "round";
-        context.beginPath();
-        doodle.points.forEach((point, pointIndex) => {
-          const px = -frameWidth / 2 + point.x * frameWidth;
-          const py = -frameHeight / 2 + point.y * frameHeight;
-          if (pointIndex === 0) context.moveTo(px, py);
-          else context.lineTo(px, py);
-        });
-        context.stroke();
+        context.stroke(new Path2D(smoothStrokePath(doodle.points.map(p => ({ x: p.x - 0.5, y: p.y - 0.5 })), frameWidth, frameHeight)));
       } else if (doodle.kind === "sticker" && doodle.content) {
         const point = doodle.points[0] ?? { x: 0.5, y: 0.5 };
         if (doodle.content === "heart" || doodle.content === "❤") {
@@ -244,8 +238,8 @@ async function renderPhotoWallCanvas(photos: PhotoWallPhoto[], options: ExportOp
       context.save(); context.strokeStyle = doodle.color;
       context.lineWidth = doodle.width * (width / Math.max(1, options.world?.width ?? 2400));
       context.lineCap = "round"; context.lineJoin = "round"; context.beginPath();
-      doodle.points.forEach((point, index) => { if (index === 0) context.moveTo(point.x * width, point.y * height); else context.lineTo(point.x * width, point.y * height); });
-      context.stroke(); context.restore();
+      context.stroke(new Path2D(smoothStrokePath(doodle.points, width, height)));
+      context.restore();
     } else if (doodle.kind === "sticker" && doodle.content) {
       const px = (doodle.points[0]?.x ?? 0.5) * width;
       const py = (doodle.points[0]?.y ?? 0.5) * height;

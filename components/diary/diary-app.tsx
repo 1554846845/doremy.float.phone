@@ -5,13 +5,14 @@ import { BookOpenText, ChevronLeft, StickyNote } from "lucide-react";
 
 import { DiaryEntriesApp } from "./diary-entries-app";
 import { NoteWallApp } from "./note-wall-app";
+import { DuetDrawingApp } from "@/components/duet-drawing-app";
 
 type DiaryAppProps = {
   onClose: () => void;
   onNotice?: (message: string) => void;
 };
 
-type DiaryView = "home" | "entries" | "notewall";
+type DiaryView = "home" | "entries" | "notewall" | "drawing";
 
 const NOTE_WALL_UI_ENABLED = false;
 
@@ -22,6 +23,7 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
     day: "2-digit",
   }).format(new Date()).toUpperCase();
 
+  if (view === "drawing") return <DuetDrawingApp onBack={() => setView("home")} onNotice={onNotice} />;
   if (NOTE_WALL_UI_ENABLED && view === "notewall") {
     return <NoteWallApp onBack={() => setView("home")} onNotice={onNotice} />;
   }
@@ -44,6 +46,7 @@ export function DiaryApp({ onClose, onNotice }: DiaryAppProps) {
       </header>
 
       <main className="diary-home">
+        <button type="button" className="diary-feature-card duet-entry-card" onClick={() => setView("drawing")}><span className="diary-feature-label">DRAW TOGETHER</span><strong>双人涂鸦小画板</strong><em>一人一笔，把心情画成星光</em></button>
         <button type="button" className="diary-feature-card diary-feature-card-entry" onClick={() => setView("entries")}>
           <span className="diary-feature-punches diary-feature-punches-left" aria-hidden="true" />
           <span className="diary-feature-punches diary-feature-punches-right" aria-hidden="true" />

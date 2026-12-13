@@ -1,4 +1,5 @@
 "use client";
+import { DiaryAnnotations } from "./diary-annotations";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
@@ -1093,7 +1094,7 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
         <header>
           <div>
             <h2>定时写日记</h2>
-            <p>默认一天一次；未选择角色时，会按全部角色处理。</p>
+            <p>每天定点或间隔触发；未选角色时默认全部。应用运行时检查，返回后补写当天已到点的日记。</p>
           </div>
           <button type="button" className="diary-icon-btn" onClick={onClose} aria-label="关闭">
             <X size={18} />
@@ -1113,8 +1114,12 @@ function DiaryEntryTimerSettingsPanel({ characters, settings, generatingCharacte
             />
           </label>
           <label className="diary-entry-number-field">
-            <span>间隔小时</span>
+            <span>触发方式</span><select value={settings.mode || "interval"} onChange={e => onChange({ ...settings, mode: e.target.value as "daily" | "interval" })}><option value="daily">每天固定时间</option><option value="interval">间隔小时</option></select></label>
+          <label className="diary-entry-number-field">
+            <span>{settings.mode === "daily" ? "每天（本机时间）" : "间隔小时"}</span>
+            {settings.mode === "daily" ? <input type="time" value={settings.dailyTime || "23:00"} onChange={e => onChange({ ...settings, dailyTime: e.target.value })} /> : null}
             <input
+              hidden={settings.mode === "daily"}
               type="number"
               min={1}
               max={720}
@@ -1303,6 +1308,7 @@ function DiaryEntryDetail({
               </section>
             ))}
           </div>
+          <DiaryAnnotations key={entry.id} entry={entry} />
           <nav className="diary-entry-reading-nav"><button type="button" onClick={onPrevious} disabled={readingIndex <= 0}>上一篇</button><span>{readingIndex >= 0 ? readingIndex + 1 : 0} / {readingCount}</span><button type="button" onClick={onNext} disabled={readingIndex < 0 || readingIndex >= readingCount - 1}>下一篇</button></nav>
           <div className="diary-entry-detail-actions">
             <button type="button" onClick={onToggleFavorite} aria-pressed={Boolean(entry.isFavorite)}><Heart size={15} fill={entry.isFavorite ? "currentColor" : "none"} />{entry.isFavorite ? "已珍藏" : "珍藏"}</button>

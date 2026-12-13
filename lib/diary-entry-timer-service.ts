@@ -51,6 +51,12 @@ function getDueTargets(settings: DiaryEntryTimerSettings): Character[] {
   return targets.filter(character => {
     const last = settings.lastRunAtByCharacter[character.id];
     const lastTime = last ? new Date(last).getTime() : 0;
+    if (settings.mode === "daily") {
+      const [hours, minutes] = (settings.dailyTime || "23:00").split(":").map(Number);
+      const scheduled = new Date(now);
+      scheduled.setHours(hours, minutes, 0, 0);
+      return now >= scheduled.getTime() && (!lastTime || lastTime < scheduled.getTime());
+    }
     return !lastTime || now - lastTime >= intervalMs;
   });
 }

@@ -24,7 +24,10 @@ export type DiaryEntryRevision = {
   savedAt: string;
 };
 
+export type DiaryAnnotation = { id: string; author: "user" | "character"; content: string; quote?: string; createdAt: string };
+
 export type DiaryEntry = {
+  annotations?: DiaryAnnotation[];
   music?: MusicTrack;
   id: string;
   characterId: string;
@@ -61,6 +64,8 @@ export type DiaryEntryInput = {
 
 export type DiaryEntryTimerSettings = {
   enabled: boolean;
+  mode?: "interval" | "daily";
+  dailyTime?: string;
   intervalHours: number;
   characterIds: string[];
   lastRunAtByCharacter: Record<string, string>;
@@ -68,6 +73,8 @@ export type DiaryEntryTimerSettings = {
 
 export const DEFAULT_DIARY_ENTRY_TIMER_SETTINGS: DiaryEntryTimerSettings = {
   enabled: false,
+  mode: "interval",
+  dailyTime: "23:00",
   intervalHours: 24,
   characterIds: [],
   lastRunAtByCharacter: {},

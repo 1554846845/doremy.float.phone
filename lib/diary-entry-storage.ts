@@ -222,6 +222,7 @@ export function normalizeDiaryEntry(raw: unknown): DiaryEntry | null {
         : createdAt,
     isFavorite: Boolean(record.isFavorite ?? record.favorite),
     revisionHistory,
+    annotations: Array.isArray(record.annotations) ? record.annotations.filter((a): a is import("./diary-entry-types").DiaryAnnotation => !!a && typeof a.id === "string" && (a.author === "user" || a.author === "character") && typeof a.content === "string").slice(-200).map(a => ({ ...a, content: a.content.slice(0, 2000), quote: typeof a.quote === "string" ? a.quote.slice(0, 500) : undefined, createdAt: typeof a.createdAt === "string" ? a.createdAt : createdAt })) : [],
   };
 }
 
@@ -296,7 +297,7 @@ export function deleteDiaryEntry(id: string): void {
   saveDiaryEntries(loadDiaryEntries().filter(entry => entry.id !== id));
 }
 
-export type DiaryEntryEditableFields = Pick<DiaryEntry, "title" | "dateLabel" | "mood" | "weather" | "tags" | "body" | "blocks">;
+export type DiaryEntryEditableFields = Pick<DiaryEntry, "title" | "dateLabel" | "mood" | "weather" | "tags" | "body" | "blocks" | "annotations" | "music">;
 
 function snapshotDiaryEntry(entry: DiaryEntry): DiaryEntryRevision {
   return {
@@ -320,7 +321,8 @@ export function updateDiaryEntry(id: string, patch: Partial<DiaryEntryEditableFi
   const index = entries.findIndex(entry => entry.id === id);
   if (index < 0) return null;
   const current = entries[index];
-  const revisionHistory = [...(current.revisionHistory ?? []), snapshotDiaryEntry(current)].slice(-20);
+  const contentChanged = ["title", "dateLabel", "mood", "weather", "tags", "body", "blocks"].some(field => field in patch);
+  const revisionHistory = contentChanged ? [...(current.revisionHistory ?? []), snapshotDiaryEntry(current)].slice(-20) : current.revisionHistory;
   const updated = normalizeDiaryEntry({
     ...current,
     ...patch,
@@ -374,6 +376,8 @@ export function loadDiaryEntryTimerSettings(): DiaryEntryTimerSettings {
       : {};
     return {
       enabled: Boolean(parsed.enabled),
+      mode: parsed.mode === "daily" ? "daily" : "interval",
+      dailyTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(parsed.dailyTime || "") ? parsed.dailyTime : "23:00",
       intervalHours: Math.max(1, Math.min(720, Number(parsed.intervalHours) || 24)),
       characterIds: Array.isArray(parsed.characterIds) ? parsed.characterIds.map(String).filter(Boolean) : [],
       lastRunAtByCharacter,
@@ -387,6 +391,8 @@ export function saveDiaryEntryTimerSettings(settings: DiaryEntryTimerSettings): 
   if (typeof window === "undefined") return;
   kvSet(TIMER_KEY, JSON.stringify({
     enabled: Boolean(settings.enabled),
+    mode: settings.mode === "daily" ? "daily" : "interval",
+    dailyTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(settings.dailyTime || "") ? settings.dailyTime : "23:00",
     intervalHours: Math.max(1, Math.min(720, Number(settings.intervalHours) || 24)),
     characterIds: settings.characterIds,
     lastRunAtByCharacter: settings.lastRunAtByCharacter,
