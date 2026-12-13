@@ -1,3 +1,4 @@
+import { executeStudyTool } from "./study-tools";
 import { directMcpFetch } from "./mcp-direct-fetch";
 import { getListenSnapshot } from "./listen-together/runtime";
 import { isListenTool, executeListenTool } from "./listen-together/tools";
@@ -971,6 +972,7 @@ function normalizeInternalToolResult(result: ToolResult): ToolResult {
 }
 
 async function executeInternalTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult | null> {
+    if (call.name === "get_study_plan" || call.name === "manage_study_task") return executeStudyTool(call, context);
     if (["翻看备忘录","阅读备忘录","新建备忘录","修改备忘录","整理待办","整理档案盒","翻阅归档","删除备忘录","完成备忘录维护"].includes(call.name)) return executeMemoTool(call, context);
     if (isCharacterEconomyToolName(call.name)) return executeCharacterEconomyTool(call, context);
     if (isAnonymousQaToolName(call.name)) return executeAnonymousQaTool(call, context);

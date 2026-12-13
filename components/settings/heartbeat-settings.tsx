@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG, DRIVES, DRIVE_LABELS, normalizeRole, type HeartbeatConf
 import { loadHeartbeatConfig, loadHeartbeatLogs, loadHeartbeatRole, loadHeartbeatState, saveHeartbeatConfig, saveHeartbeatRole, type HeartbeatLog } from "@/lib/heartbeat/storage";
 
 const reasons: Record<string, string> = {
+  xhs_urgent: "小红书互动优先处理", xhs_urgent_replied: "已回复小红书新评论 / 艾特", xhs_urgent_failed: "小红书即时回复取消或失败",
   disabled: "总开关关闭", quiet_window: "静默窗，仅后台活动", cooldown: "主动发言冷却中", daily_limit: "今日发言已达上限",
   low_intensity: "驱力强度不足", yield_to_user: "礼让用户输入或现有回复", character_sleeping: "角色正在睡觉", turn_busy: "角色回合锁被占用",
   mutex_busy: "跨标签页互斥锁被占用", lock_unavailable: "浏览器不支持跨页锁，心跳已暂停", wake_rate_limit: "连续唤醒限频中",

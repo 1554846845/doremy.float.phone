@@ -1,3 +1,4 @@
+import { STUDY_TOOLS } from "./study-tools";
 import type {
     CompositeToolConfig,
     CompositeToolPackageConfig,
@@ -368,6 +369,7 @@ export type EnabledTool = {
 
 export function getEnabledTools(appId?: string): EnabledTool[] {
     const tools: EnabledTool[] = [];
+    if (appId === "chat") for (const tool of STUDY_TOOLS) tools.push({ ...tool, source: "internal", sourceId: "study_plan" });
 
     const restTools = loadRestTools();
     const restPackages = loadRestToolPackages();

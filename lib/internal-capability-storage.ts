@@ -41,6 +41,7 @@ export const MEMO_CAPABILITY_ID = "memo_archive";
  * **新增内置工具时，记得把名字加到这里。**
  */
 export const RESERVED_INTERNAL_TOOL_NAMES: string[] = [
+    "get_study_plan", "manage_study_task",
     ...LISTEN_TOOLS.map(tool => tool.name),
     "在桌面留句话",
     "请求看屏幕",

@@ -1,4 +1,7 @@
 "use client";
+import { loadActiveAccountId } from "@/lib/account-client";
+import { loadHeartbeatConfig, loadHeartbeatRole } from "@/lib/heartbeat/storage";
+import { loadChatSessions, resolveSessionCharacterId } from "@/lib/chat-storage";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type TouchEvent, type UIEvent, type WheelEvent } from "react";
 import { ShareFat } from "@phosphor-icons/react";
@@ -1868,6 +1871,15 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
     try {
       let latestNote = current.notes.find(note => note.id === selectedNote.id);
       if (!latestNote) return;
+      // The heartbeat owns incoming character interactions when enabled; avoid a second
+      // UI-generated reply racing its threaded response or overwriting fresh comments.
+      const recipientId = mentionCharacter?.id || (target?.authorType === "character" ? target.authorId : latestNote.source === "character" ? latestNote.authorId : "");
+      if (recipientId && typeof navigator.locks?.request === "function" && loadChatSessions().some(s => !s.isGroup && !s.isBlacklisted && resolveSessionCharacterId(s) === recipientId)) {
+        const accountId = loadActiveAccountId();
+        try {
+          if ((await loadHeartbeatConfig(accountId)).enabled && (await loadHeartbeatRole(accountId, recipientId)).enabled) return;
+        } catch { /* Fall back to the established UI reply pipeline if settings cannot be read. */ }
+      }
       if (mentionCharacter) {
         const reaction = await generateXiaohongshuCharacterMentionReply(mentionCharacter.id, latestNote, userComment, target, current.settings);
         if (!reaction) {

@@ -210,9 +210,10 @@ function harness(shared = {}) {
     },
     "./events": { HEARTBEAT_EVENT: "heartbeat-wake-event" },
   };
+  const urgent = mocks["./xhs-urgent"] = moduleFrom("lib/heartbeat/xhs-urgent.ts", mocks, environment);
   const service = moduleFrom("lib/heartbeat/service.ts", mocks, environment, "\nexports.__wake = wake;");
   const run = (id = "a", events = [], force = false) => service.__wake(ctx.account, id, events, force, () => true);
-  return { ctx, run, service, coordinator, environment, timers, storage, locks };
+  return { ctx, run, service, urgent, coordinator, environment, timers, storage, locks };
 }
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 async function settleUntil(fn) { for (let i = 0; i < 200 && !fn(); i++) await Promise.resolve(); assert.ok(fn(), "async condition must settle"); }
@@ -355,3 +356,37 @@ console.log("Heartbeat: policy, scoped JSON storage, four gates, silence, action
   await settleUntil(() => h.ctx.config.enabled);
   stopAgain();
 }
+
+// Incoming XHS interactions bypass every proactive gate, preempt chatting and deduplicate.
+{
+  const h = harness();
+  h.ctx.config.dailyLimit = 0; h.ctx.config.quietEnabled = true; h.ctx.quiet = true;
+  h.ctx.role.dailyActionLimit = 0; h.ctx.role.background = false; h.ctx.role.sleepEnabled = true;
+  h.ctx.backgroundBusy = true;
+  const state = h.ctx.states.get('["account-a","a"]');
+  state.lastSpokeAt = now; state.lastActionAt = now; state.lastWakeAt = now;
+  state.spoken = 20; state.actions = 20;
+  h.ctx.result = '{"reply":"慢慢来，已经看到你的进度啦。"}';
+  const note = h.ctx.xhs.notes[0];
+  note.comments.push({ id: "new-comment", authorId: "user", authorName: "用户", text: "@A 今天学了一点点" });
+  const event = { id: "urgent-comment", kind: "xhs", characterId: "a", noteId: note.id, commentId: "new-comment", reason: "新艾特", at: now };
+  const chatting = h.coordinator.beginTurn({ kind: "user_reply", characterId: "a", sessionId: "session-a" });
+  await h.urgent.replyToUrgentXhs(h.ctx.account, event, () => true, new Set());
+  assert.equal(chatting.signal.aborted, true, "XHS incoming interaction takes highest turn priority");
+  assert.equal(h.ctx.xhs.notes[0].comments.length, 2);
+  assert.equal(h.ctx.xhs.notes[0].comments[1].replyToCommentId, "new-comment");
+  assert.equal(h.ctx.messages.length, 0, "XHS replies must stay on the note, not leak into private chat");
+  assert.equal(state.spoken, 20); assert.equal(state.actions, 20);
+  await h.urgent.replyToUrgentXhs(h.ctx.account, event, () => true, new Set());
+  assert.equal(h.ctx.requests.length, 1, "duplicate notifications cannot post twice");
+  for (let i = 0; i < 5; i++) {
+    const id = `next-${i}`;
+    h.ctx.xhs.notes[0].comments.push({ id, authorId: "user", authorName: "用户", text: "@A 新评论" });
+    await h.urgent.replyToUrgentXhs(h.ctx.account, { ...event, id, commentId: id }, () => true, new Set());
+  }
+  assert.equal(h.ctx.requests.length, 6, "no daily cap or cooldown for distinct incoming interactions");
+  h.ctx.config.enabled = false;
+  await h.urgent.replyToUrgentXhs(h.ctx.account, { ...event, id: "disabled" }, () => true, new Set());
+  assert.equal(h.ctx.requests.length, 6, "manual master pause remains respected");
+}
+console.log("XHS urgent: highest priority, cooldown/quiet/daily bypass, scoped threaded reply, dedup and master pause passed.");

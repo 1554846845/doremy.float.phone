@@ -17,9 +17,11 @@ import { createDiaryEntry } from "../diary-entry-storage";
 import { DRIVES, DRIVE_LABELS, inWindow, localDay, parsePlan, speechGate, updateDesire, type HeartbeatEvent, type HeartbeatPlan, type RoleConfig } from "./core";
 import { appendHeartbeatLog, enableHeartbeatOnOpen, loadHeartbeatConfig, loadHeartbeatRole, loadHeartbeatState, saveHeartbeatState } from "./storage";
 import { HEARTBEAT_EVENT } from "./events";
+import { replyToUrgentXhs } from "./xhs-urgent";
 
 let stopService: (() => void) | null = null;
 const active = new Set<AbortController>();
+const urgentActive = new Set<AbortController>();
 const activityKey = (account: string) => `ai_phone_heartbeat_activity:${encodeURIComponent(account)}`;
 const RECENT_MS = 30_000;
 function markActivity(): void {
@@ -240,7 +242,7 @@ export function startHeartbeatService(): () => void {
   const onInput = (event: Event) => { if (event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA"].includes(event.target.tagName))) markActivity(); };
   const onTurn = () => {
     const turns = listActiveTurns();
-    if (turns.some(t => t.kind !== "heartbeat")) markActivity();
+    if (turns.some(t => t.kind !== "heartbeat" && t.kind !== "xhs_urgent")) markActivity();
     for (const turn of turns.filter(t => ["timed_wake", "check_in", "period_care"].includes(t.kind))) {
       if (reminderSeen.has(turn.turnId)) continue;
       reminderSeen.add(turn.turnId);
@@ -251,11 +253,16 @@ export function startHeartbeatService(): () => void {
   };
   const onMessage = (event: Event) => { if ((event as CustomEvent<{ message?: ChatMessage }>).detail?.message?.role === "user") markActivity(); };
   const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === "ai_phone_active_account_signal" || event.key === activityKey(loadActiveAccountId()) || event.key === `ai_phone_heartbeat_config:${encodeURIComponent(loadActiveAccountId())}`) active.forEach(c => c.abort()); };
-  const onConfig = () => active.forEach(c => c.abort());
+  const onConfig = () => { active.forEach(c => c.abort()); urgentActive.forEach(c => c.abort()); };
   const enqueue = async (event: HeartbeatEvent) => {
     const account = loadActiveAccountId();
     if (!account || stopped || !event || typeof event.id !== "string" || typeof event.reason !== "string" || !["xhs", "music", "photo", "doodle", "reminder", "perception"].includes(event.kind) || !Number.isFinite(event.at)) return;
     if (!event.characterId && event.shared !== true) return;
+    if (event.kind === "xhs" && event.characterId && event.noteId) {
+      active.forEach(c => c.abort());
+      void replyToUrgentXhs(account, event, alive, urgentActive);
+      return;
+    }
     const config = await loadHeartbeatConfig(account);
     if (!config.enabled || stopped || loadActiveAccountId() !== account) return;
     for (const c of loadCharacters().filter(c => !event.characterId || c.id === event.characterId)) {
@@ -326,7 +333,7 @@ export function startHeartbeatService(): () => void {
   window.addEventListener(HEARTBEAT_EVENT, onEvent);
   void scan();
   stopService = () => {
-    stopped = true; active.forEach(c => c.abort()); cancelInterval();
+    stopped = true; active.forEach(c => c.abort()); urgentActive.forEach(c => c.abort()); cancelInterval();
     pending.forEach(item => clearTimeout(item.timer)); pending.clear();
     document.removeEventListener("beforeinput", onInput, true);
     document.removeEventListener("input", onInput, true);

@@ -22,6 +22,7 @@ export type HeartbeatState = {
 export type HeartbeatEvent = {
   id: string; kind: "xhs" | "music" | "photo" | "doodle" | "reminder" | "perception";
   characterId?: string; shared?: boolean; reason: string; at: number;
+  noteId?: string; commentId?: string;
 };
 export const DEFAULT_CONFIG: HeartbeatConfig = {
   enabled: false, tickMinutes: 10, cooldownMinutes: 120, dailyLimit: 3,

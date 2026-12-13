@@ -294,6 +294,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "ai_phone_reality_bridge_rule_runs_v1",
         ],
         prefixes: [
+          "ai_phone_study_v1:",
           "music-search-cache:",
           "music-playlist-tracks-",
           "music-playlist-detail-",

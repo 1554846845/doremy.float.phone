@@ -2700,6 +2700,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   }
 
   /** 打开内置「角色陪伴专注」：市场版优先；内置版等 HTML chunk 就绪后再挂（首次约几百 KB，二次秒开）。 */
+  useEffect(() => {
+    const open = () => openBuiltinFocusCompanion();
+    window.addEventListener("study-open-focus", open);
+    return () => window.removeEventListener("study-open-focus", open);
+  });
+
   function openBuiltinFocusCompanion(launchContext: Record<string, unknown> = {}): void {
     const marketApp = getFreshInstalledCustomApp(FOCUS_COMPANION_META_APP.id);
     if (marketApp) {
