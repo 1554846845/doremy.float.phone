@@ -60,7 +60,7 @@ async function claimPlayer(scope: ListenScope, signal?: AbortSignal): Promise<vo
     if (cancelled()) throw new Error("点歌已取消");
   } catch (error) {
     if (!alreadyOwned || epoch !== playerEpoch) {
-      await releaseLease(`player:${scope.accountId}`, owner);
+      await releaseLease(`player:${scope.accountId}`, owner).catch(() => undefined);
       releaseListenPlayer();
     }
     throw error;
