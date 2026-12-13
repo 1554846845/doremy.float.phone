@@ -78,6 +78,14 @@ class FakeDexie {
   async transaction(...args) { if (failRepositoryWrites) throw Error("disk unavailable"); return args.at(-1)(); }
 }
 const repository = moduleFrom("lib/heartbeat/storage.ts", { dexie: FakeDexie, "./core": core });
+await repository.saveHeartbeatConfig("account-a", { enabled: false, cooldownMinutes: 180, dailyLimit: 2 });
+assert.equal(await repository.enableHeartbeatOnOpen("account-a", () => true), true);
+assert.equal((await repository.loadHeartbeatConfig("account-a")).enabled, true);
+assert.equal((await repository.loadHeartbeatConfig("account-a")).cooldownMinutes, 180);
+assert.equal((await repository.loadHeartbeatConfig("account-a")).dailyLimit, 2);
+assert.equal((await repository.loadHeartbeatRole("account-a", "same-id")).enabled, false);
+assert.equal(await repository.enableHeartbeatOnOpen("account-b", () => false), false);
+assert.equal((await repository.loadHeartbeatConfig("account-b")).enabled, false);
 await repository.saveHeartbeatRole("account-a", "same-id", { enabled: true });
 assert.equal((await repository.loadHeartbeatRole("account-b", "same-id")).enabled, false);
 await repository.saveHeartbeatState("account-a", initial);
@@ -172,6 +180,7 @@ function harness(shared = {}) {
     "../diary-entry-storage": { createDiaryEntry: entry => ctx.diaries.push(entry) },
     "./core": core,
     "./storage": {
+      enableHeartbeatOnOpen: async (_account, valid) => { if (!valid()) return false; ctx.config.enabled = true; return true; },
       loadHeartbeatConfig: async () => clone(ctx.config), loadHeartbeatRole: async () => clone(ctx.role),
       loadHeartbeatState: async (account, id) => { if (ctx.storageFailure) throw Error("storage failed"); return clone(ctx.states.get(stateKey(account, id)) || core.initialState(id, now)); },
       saveHeartbeatState: async (account, state) => { if (ctx.storageFailure) throw Error("storage failed"); ctx.states.set(stateKey(account, state.characterId), clone(state)); },
@@ -309,3 +318,18 @@ async function settleUntil(fn) { for (let i = 0; i < 200 && !fn(); i++) await Pr
   assert.equal(h.ctx.messages.length, 0); assert.equal(h.coordinator.listActiveTurns().length, 0);
 }
 console.log("Heartbeat: policy, scoped JSON storage, four gates, silence, actions, cancellation, cross-tab locking, account switch, music and lifecycle tests passed.");
+
+{
+  const h = harness(); h.ctx.config.enabled = false;
+  const stop = h.service.startHeartbeatService();
+  await settleUntil(() => h.ctx.config.enabled);
+  for (let i = 0; i < 150; i++) await Promise.resolve();
+  h.ctx.config.enabled = false;
+  h.ctx.interval();
+  for (let i = 0; i < 150; i++) await Promise.resolve();
+  assert.equal(h.ctx.config.enabled, false, "manual pause must survive later scan ticks within this app opening");
+  stop();
+  const stopAgain = h.service.startHeartbeatService();
+  await settleUntil(() => h.ctx.config.enabled);
+  stopAgain();
+}

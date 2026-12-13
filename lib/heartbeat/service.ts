@@ -15,7 +15,7 @@ import { getMusicControlBridge } from "../music-control-bridge";
 import { loadXiaohongshuState, saveXiaohongshuState } from "../xiaohongshu-storage";
 import { createDiaryEntry } from "../diary-entry-storage";
 import { DRIVES, DRIVE_LABELS, inWindow, localDay, parsePlan, speechGate, updateDesire, type HeartbeatEvent, type HeartbeatPlan, type RoleConfig } from "./core";
-import { appendHeartbeatLog, loadHeartbeatConfig, loadHeartbeatRole, loadHeartbeatState, saveHeartbeatState } from "./storage";
+import { appendHeartbeatLog, enableHeartbeatOnOpen, loadHeartbeatConfig, loadHeartbeatRole, loadHeartbeatState, saveHeartbeatState } from "./storage";
 import { HEARTBEAT_EVENT } from "./events";
 
 let stopService: (() => void) | null = null;
@@ -236,6 +236,7 @@ export function startHeartbeatService(): () => void {
   const sectionSeen = new Set<string>();
   const reminderSeen = new Set<string>();
   const attempted = new Map<string, number>();
+  const openedAccounts = new Set<string>();
   const onInput = (event: Event) => { if (event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA"].includes(event.target.tagName))) markActivity(); };
   const onTurn = () => {
     const turns = listActiveTurns();
@@ -281,6 +282,10 @@ export function startHeartbeatService(): () => void {
     if (!account) return;
     scanning = true;
     try {
+      if (!openedAccounts.has(account)) {
+        if (!await enableHeartbeatOnOpen(account, () => !stopped && loadActiveAccountId() === account)) return;
+        openedAccounts.add(account);
+      }
       const config = await loadHeartbeatConfig(account);
       if (!config.enabled) return;
       const music = currentMusicContext();

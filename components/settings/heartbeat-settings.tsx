@@ -101,7 +101,7 @@ export function HeartbeatSettings() {
     </label>
   );
   return <div className="space-y-4 p-4 pb-10" style={{ color: "var(--c-text)" }}>
-    <p className="text-sm opacity-70">心跳自主唤醒：角色有自己的驱力，也会礼让正在聊天的你。默认关闭；设置按账号保存，驱力、记忆与记录按角色隔离。</p>
+    <p className="text-sm opacity-70">心跳自主唤醒：角色有自己的驱力，也会礼让正在聊天的你。每次打开小手机自动开启总开关；角色参与开关仍由你选择，本次打开期间可手动暂停。设置按账号保存，驱力、记忆与记录按角色隔离。</p>
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
     <fieldset disabled={!ready || saving} className="space-y-4 disabled:opacity-60">
       <section className={card}>

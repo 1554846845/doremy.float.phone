@@ -34,6 +34,22 @@ export async function loadHeartbeatRole(account: string, characterId: string, pe
   const row = await db.configs.get(key(account, characterId));
   return normalizeRole(row ? JSON.parse(row.json) : {}, personality);
 }
+/** Enable only the account master switch once per app opening; retain role choices and limits. */
+export async function enableHeartbeatOnOpen(account: string, isCurrent: () => boolean): Promise<boolean> {
+  if (!account || !isCurrent()) return false;
+  let changedConfig = false;
+  const enabled = await db.transaction("rw", db.configs, async () => {
+    const current = await loadHeartbeatConfig(account);
+    if (!isCurrent()) return false;
+    if (!current.enabled) {
+      await db.configs.put({ id: key(account, ""), json: JSON.stringify({ ...current, enabled: true }) });
+      changedConfig = true;
+    }
+    return true;
+  });
+  if (enabled && changedConfig && isCurrent()) configChanged(account);
+  return enabled;
+}
 export async function saveHeartbeatConfig(account: string, patch: Partial<HeartbeatConfig>): Promise<void> {
   await db.transaction("rw", db.configs, async () => {
     const current = await loadHeartbeatConfig(account);
