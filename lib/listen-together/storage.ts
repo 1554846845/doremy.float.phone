@@ -6,7 +6,10 @@ export type KugouSettings = { baseUrl: string; characterId: string; together: bo
 export type Credential = { id: string; accountId: string; owner: string; baseUrl: string; userid: string; token: string; cookie: string; revision: string; nickname: string };
 export type PlaylistItem = { id: string; scope: string; track: MusicTrack; remark: string; playlistName: string; favorite: boolean; remote: "pending" | "synced"; at: number };
 export type Stats = { id: string; scope: string; day: string; ms: number; plays: number; loops: number; title?: string };
+export type HistoryUpload = { id: string; accountId: string; owner: string; userid: string; baseUrl: string; track: MusicTrack; at: number; state: "pending" | "synced"; error?: string };
+export const userStatsKey = (account: string, userid: string, baseUrl: string) => JSON.stringify([account, "user", userid, baseUrl]);
 class ListenDatabase extends Dexie {
+  historyUploads!: Table<HistoryUpload, string>;
   settings!: Table<{ id: string; value: KugouSettings }, string>;
   credentials!: Table<Credential, string>;
   notes!: Table<ListenNote, string>;
@@ -24,6 +27,7 @@ class ListenDatabase extends Dexie {
     this.version(1).stores({ settings: "id", credentials: "id", notes: "id,scope", playlist: "id,scope", stats: "id,scope", leases: "id", markers: "id,at", recommendations: "id", picks: "id" });
     this.version(2).stores({ remotePlaylists: "id" });
     this.version(3).stores({ translations: "id,scope" });
+    this.version(4).stores({ historyUploads: "id,accountId,state" });
   }
 }
 export const listenDb = new ListenDatabase();
@@ -93,21 +97,38 @@ export async function withListenLock<T>(id: string, fn: (guard: () => Promise<vo
 export async function listNotes(scope: ListenScope): Promise<ListenNote[]> { assertAccount(scope.accountId); const rows = await listenDb.notes.where("scope").equals(scopeKey(scope)).toArray(); assertAccount(scope.accountId); return rows; }
 export async function listCharacterMusic(scope: ListenScope): Promise<PlaylistItem[]> { assertAccount(scope.accountId); const rows = await listenDb.playlist.where("scope").equals(scopeKey(scope)).reverse().sortBy("at"); assertAccount(scope.accountId); return rows; }
 export async function loadListenStats(scope: ListenScope): Promise<Stats[]> { assertAccount(scope.accountId); const rows = await listenDb.stats.where("scope").equals(scopeKey(scope)).toArray(); assertAccount(scope.accountId); return rows; }
+export async function loadUserListenStats(account: string): Promise<Stats[]> {
+  const cfg = await loadListenSettings(account);
+  const credential = await listenDb.credentials.get(credentialKey(account, "user"));
+  if (!credential || credential.baseUrl !== cfg.baseUrl) return [];
+  const rows = await listenDb.stats.where("scope").equals(userStatsKey(account, credential.userid, cfg.baseUrl)).toArray();
+  assertAccount(account); return rows;
+}
 export async function recordListenTick(input: { scope: ListenScope; track: MusicTrack; owner: string; tick: string; start: number; end: number; play: boolean; loop: boolean }): Promise<void> {
   const key = scopeKey(input.scope);
-  await listenDb.transaction("rw", [listenDb.stats, listenDb.markers, listenDb.leases], async () => {
+  await listenDb.transaction("rw", [listenDb.stats, listenDb.markers, listenDb.leases, listenDb.credentials, listenDb.settings, listenDb.historyUploads], async () => {
     assertAccount(input.scope.accountId);
     const lease = await listenDb.leases.get(`player:${input.scope.accountId}`);
     if (lease?.owner !== input.owner || lease.until <= Date.now() || await listenDb.markers.get(input.tick)) return;
     const ms = Math.min(10000, Math.max(0, input.end - input.start));
-    const add = async (day: string, amount: number, count = false) => {
+    const cfg = (await listenDb.settings.get(input.scope.accountId))?.value;
+    const identities = (await listenDb.credentials.toArray()).filter(c => c.accountId === input.scope.accountId && c.baseUrl === cfg?.baseUrl && (c.owner === "user" || c.owner === `character:${input.scope.characterId}`));
+    const user = identities.find(c => c.owner === "user");
+    const keys = [key, ...(user ? [userStatsKey(user.accountId, user.userid, user.baseUrl)] : [])];
+    const add = async (key: string, day: string, amount: number, count = false) => {
       const id = JSON.stringify([key, day]);
       const row = await listenDb.stats.get(id) || { id, scope: key, day, ms: 0, plays: 0, loops: 0 };
       row.ms += amount; if (count) { row.plays += Number(input.play); row.loops += Number(input.loop); row.title = input.track.title; }
       await listenDb.stats.put(row);
     };
-    for (const part of splitListenInterval(input.end - ms, input.end)) await add(part.day, part.ms);
-    await add("total", ms); await add(`track:${input.track.id}`, ms, true);
+    for (const statsKey of keys) {
+      for (const part of splitListenInterval(input.end - ms, input.end)) await add(statsKey, part.day, part.ms);
+      await add(statsKey, "total", ms); await add(statsKey, `track:${input.track.id}`, ms, true);
+    }
+    if (input.play) for (const identity of identities) {
+      const id = JSON.stringify([input.tick, identity.owner, identity.userid]);
+      await listenDb.historyUploads.put({ id, accountId: identity.accountId, owner: identity.owner, userid: identity.userid, baseUrl: identity.baseUrl, track: { ...input.track, lyrics: undefined }, at: input.end, state: "pending" });
+    }
     await listenDb.markers.put({ id: input.tick, at: Date.now() });
     await listenDb.markers.where("at").below(Date.now() - 86400000).delete();
   });

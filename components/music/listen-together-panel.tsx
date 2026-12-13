@@ -10,8 +10,8 @@ import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { useMusicPlayer } from "@/lib/music-context";
 import { getInternalCapability, loadInternalCapabilities, saveInternalCapabilities } from "@/lib/internal-capability-storage";
 import { LISTEN_CAPABILITY_ID } from "@/lib/listen-together/definitions";
-import { DEFAULT_LISTEN_SETTINGS, assertAccount, credentialKey, listenDb, loadListenSettings, saveListenSettings, saveCredential, listNotes, listCharacterMusic, loadListenStats, listenChanged, type KugouSettings } from "@/lib/listen-together/storage";
-import { searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
+import { DEFAULT_LISTEN_SETTINGS, assertAccount, credentialKey, listenDb, loadListenSettings, saveListenSettings, saveCredential, listNotes, listCharacterMusic, loadListenStats, loadUserListenStats, listenChanged, type KugouSettings } from "@/lib/listen-together/storage";
+import { syncListenHistory, searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
 import { parseListenLyrics, lyricWindow, localListenDay, type ListenScope, type KugouTrack } from "@/lib/listen-together/core";
 import { saveCharacterMusic } from "@/lib/listen-together/tools";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
@@ -34,16 +34,25 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   const task = useRef(0); const controller = useRef<AbortController | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const player = useMusicPlayer();
+  useEffect(() => {
+    if (!ready || !account || !cfg.characterId) return;
+    const sync = () => { void syncListenHistory({ accountId: account, characterId: cfg.characterId }).catch(() => undefined); };
+    sync(); window.addEventListener("online", sync);
+    return () => window.removeEventListener("online", sync);
+  }, [ready, account, cfg.characterId]);
   const scope: ListenScope = { accountId: account, characterId: cfg.characterId };
   const chars = loadCharacters(); const apis = loadApiConfigs();
   const rawData = useLiveQuery(async () => {
-    if (!account || !cfg.characterId || loadActiveAccountId() !== account) return { notes: [], local: [], stats: [], credentials: [] };
+    if (!account || !cfg.characterId || loadActiveAccountId() !== account) return { notes: [], local: [], stats: [], userStats: [], uploads: [], credentials: [] };
     try {
-    const [notes, local, stats, credentials] = await Promise.all([listNotes(scope), listCharacterMusic(scope), loadListenStats(scope), listenDb.credentials.toArray()]);
-    return { account, characterId: cfg.characterId, baseUrl: cfg.baseUrl, notes, local, stats, credentials: credentials.filter(c => c.accountId === account && c.baseUrl === cfg.baseUrl) };
+    const [notes, local, stats, userStats, uploads, credentials] = await Promise.all([listNotes(scope), listCharacterMusic(scope), loadListenStats(scope), loadUserListenStats(account), listenDb.historyUploads.where("accountId").equals(account).filter(row => row.state === "pending").toArray(), listenDb.credentials.toArray()]);
+    return { account, characterId: cfg.characterId, baseUrl: cfg.baseUrl, notes, local, stats, userStats, uploads, credentials: credentials.filter(c => c.accountId === account && c.baseUrl === cfg.baseUrl) };
     } catch { return null; }
   }, [account, cfg.characterId, cfg.baseUrl]);
   const data = rawData && "account" in rawData && rawData.account === loadActiveAccountId() && rawData.account === account && rawData.characterId === cfg.characterId && rawData.baseUrl === cfg.baseUrl ? rawData : undefined;
+  const visibleStats = view === "user" ? data?.userStats : data?.stats;
+  const identity = data?.credentials.find(c => c.owner === (view === "user" ? "user" : `character:${cfg.characterId}`));
+  const pendingHistory = data?.uploads.filter(row => row.owner === identity?.owner && row.userid === identity?.userid && row.baseUrl === cfg.baseUrl && row.state === "pending").length || 0;
   const playlistIdentity = data?.credentials.map(c => `${c.owner}:${c.userid}:${c.revision}`).sort().join("|") || "";
   const playlistKey = JSON.stringify([account, cfg.baseUrl, cfg.characterId, view, playlistIdentity]);
   const playlists = playlistResult?.key === playlistKey ? playlistResult.rows : [];
@@ -145,6 +154,11 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   });
   const current = player.currentTrack?.kugou && player.currentTrack.listenScope?.accountId === account && player.currentTrack.listenScope?.characterId === cfg.characterId ? player.currentTrack as KugouTrack : null;
   const lyrics = current ? parseListenLyrics(current.lyrics) : [];
+  const translation = player.lyricTranslation;
+  const translatedLyric = (text: string) => {
+    const zh = translation.lines[text];
+    return translation.mode === "original" || !zh || zh === text ? text : translation.mode === "chinese" ? zh : `${text}\n${zh}`;
+  };
   const activeLyric = current ? lyricWindow(current, player.currentTime).current : "";
   if (!account || !ready) return <div className="lt-panel"><p>{status || "正在准备独立听歌空间…"}</p></div>;
   if (settings || settingsOnly) return <section className="lt-panel lt-settings">
@@ -168,9 +182,9 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   </section>;
   return <section className="lt-panel">
     <header><div><span className="lt-eyebrow">A SONG, TWO HEARTS</span><h2><Headphones size={22} />一起听</h2><p className="lt-muted">{chars.find(c => c.id === cfg.characterId)?.name || "选择一位角色"} · {cfg.together ? "双人一起听 · 共享此刻" : "单独听歌"}</p><ListenInviteButton characterId={cfg.characterId} /></div><button aria-label="一起听设置" onClick={() => setSettings(true)}><Settings size={19} /></button></header>
-    <div className="lt-stats"><div><Clock size={15} /><span>今日一起听</span><strong>{hours(data?.stats.find(s => s.day === localListenDay(Date.now()))?.ms || 0)}</strong></div><div><Music2 size={15} /><span>累计陪伴</span><strong>{hours(data?.stats.find(s => s.day === "total")?.ms || 0)}</strong></div></div>
-    {current && <article className="lt-now"><span className="lt-eyebrow">{player.isPlaying ? "NOW PLAYING" : "PAUSED"}</span><h3>{current.title}</h3><p>{current.artist}</p><div className="lt-live-lyric">{activeLyric || "让音乐慢慢流淌"}</div><input aria-label="共享播放进度" type="range" min={0} max={player.duration || current.duration || 1} step={0.1} value={player.currentTime} onChange={e => player.seek(Number(e.target.value))} /><div className="lt-transport"><span>{time(player.currentTime)} / {time(player.duration || current.duration)}</span><button onClick={player.prev} aria-label="上一首">‹</button><button className="lt-primary" onClick={player.togglePlay}>{player.isPlaying ? "暂停" : "播放"}</button><button onClick={player.next} aria-label="下一首">›</button><button onClick={() => player.setPlayMode(player.playMode === "sequence" ? "shuffle" : player.playMode === "shuffle" ? "repeat-one" : "sequence")}>{player.playMode === "repeat-one" ? "单曲循环" : player.playMode === "shuffle" ? "随机播放" : "顺序播放"}</button></div>
-      <details><summary>完整歌词 · 长按引用</summary><div className="lt-lyrics">{lyrics.length ? lyrics.map((line, i) => <button key={`${line.at}:${i}`} className={line.text === activeLyric ? "active" : ""} onPointerDown={() => { hold.current = setTimeout(() => quoteListenLyric(scope, current, line.text, line.at), 550); }} onPointerUp={() => { if (hold.current) clearTimeout(hold.current); }} onPointerCancel={() => { if (hold.current) clearTimeout(hold.current); }} onPointerLeave={() => { if (hold.current) clearTimeout(hold.current); }} onContextMenu={e => { e.preventDefault(); quoteListenLyric(scope, current, line.text, line.at); }} onKeyDown={e => { if (e.key === "Enter") quoteListenLyric(scope, current, line.text, line.at); }}>{line.text}</button>) : <p>暂无可对齐歌词，播放仍可继续。</p>}</div></details>
+    <div className="lt-stats"><div><Clock size={15} /><span>今日一起听</span><strong>{hours(visibleStats?.find(s => s.day === localListenDay(Date.now()))?.ms || 0)}</strong></div><div><Music2 size={15} /><span>累计陪伴</span><strong>{hours(visibleStats?.find(s => s.day === "total")?.ms || 0)}</strong></div></div>
+    {current && <article className="lt-now"><span className="lt-eyebrow">{player.isPlaying ? "NOW PLAYING" : "PAUSED"}</span><h3>{current.title}</h3><p>{current.artist}</p><div className="lt-live-lyric">{translatedLyric(activeLyric) || "让音乐慢慢流淌"}</div><input aria-label="共享播放进度" type="range" min={0} max={player.duration || current.duration || 1} step={0.1} value={player.currentTime} onChange={e => player.seek(Number(e.target.value))} /><div className="lt-transport"><span>{time(player.currentTime)} / {time(player.duration || current.duration)}</span><button onClick={player.prev} aria-label="上一首">‹</button><button className="lt-primary" onClick={player.togglePlay}>{player.isPlaying ? "暂停" : "播放"}</button><button onClick={player.next} aria-label="下一首">›</button><button onClick={() => player.setPlayMode(player.playMode === "sequence" ? "shuffle" : player.playMode === "shuffle" ? "repeat-one" : "sequence")}>{player.playMode === "repeat-one" ? "单曲循环" : player.playMode === "shuffle" ? "随机播放" : "顺序播放"}</button></div>
+      <details><summary>完整歌词 · 长按引用</summary><div className="lt-lyrics">{lyrics.length ? lyrics.map((line, i) => <button key={`${line.at}:${i}`} className={line.text === activeLyric ? "active" : ""} onPointerDown={() => { hold.current = setTimeout(() => quoteListenLyric(scope, current, line.text, line.at), 550); }} onPointerUp={() => { if (hold.current) clearTimeout(hold.current); }} onPointerCancel={() => { if (hold.current) clearTimeout(hold.current); }} onPointerLeave={() => { if (hold.current) clearTimeout(hold.current); }} onContextMenu={e => { e.preventDefault(); quoteListenLyric(scope, current, line.text, line.at); }} onKeyDown={e => { if (e.key === "Enter") quoteListenLyric(scope, current, line.text, line.at); }}>{translatedLyric(line.text)}</button>) : <p>暂无可对齐歌词，播放仍可继续。</p>}</div></details>
       <details><summary><Heart size={14} />收藏到角色歌单</summary><input aria-label="角色歌单名称" value={playlistName} onChange={e => setPlaylistName(e.target.value)} /><textarea placeholder="角色本地收藏备注" value={remark} onChange={e => setRemark(e.target.value)} /><div className="lt-actions">{[false, true].map(favorite => <button key={String(favorite)} disabled={busy} onClick={() => void run(async () => { const row = await saveCharacterMusic(scope, current, remark, playlistName, favorite); setStatus(row.remote === "synced" ? "已同步角色酷狗账号和本地备注" : "本地备注已保留，远端待同步；可点击重试"); })}>{favorite ? "收藏红心" : "收藏 / 重试同步"}</button>)}</div></details>
     </article>}
     <nav className="lt-tabs">{([["user", "我的酷狗歌单"], ["character", "角色账号与歌单"], ["search", "搜索歌曲"], ["daily", "每日推荐"], ["notes", "听歌笔记库"]] as [View, string][]).map(([id, title]) => <button key={id} data-active={view === id} onClick={() => switchView(id)}>{title}</button>)}</nav>
@@ -183,6 +197,6 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     {tracks.map(track => <div className="lt-list" key={track.id}><button className="lt-song" disabled={busy} onClick={() => void play(track, tracks)}><Play size={15} /><span><strong>{track.title}</strong><small>{track.artist} · {time(track.duration)}</small></span></button><button title="加入共享队列" onClick={() => void getMusicControlBridge()?.addToQueue([track])}>＋</button></div>)}
     {view === "character" && <><h3>角色本地收藏与备注</h3>{data?.local.map(row => <article className="lt-note" key={row.id}><button onClick={() => void play(row.track as KugouTrack)}>{row.track.title}</button><small>{row.remote === "synced" ? "酷狗已同步" : "酷狗待同步，本地已保存"}</small><p>{row.remark || "暂无备注"}</p>{row.remote === "pending" && <button disabled={busy} onClick={() => void run(async () => { const saved = await saveCharacterMusic(scope, row.track as KugouTrack, row.remark, row.playlistName || "一起听收藏", row.favorite); setStatus(saved.remote === "synced" ? "角色歌单已同步" : "酷狗仍不可用，已保留本地备注"); })}>重试同步</button>}</article>)}</>}
     {view === "notes" && <><p className="lt-muted"><BookOpen size={14} />独立存储，不占用日常长期记忆与游戏记忆。</p>{!data?.notes.length && <p>首次播放新歌后，会在这里留下笔记。</p>}{data?.notes.map(note => <article className="lt-note" key={note.id}><h3>{note.track.title}</h3><small>{note.source === "audio" ? "完整音频理解" : note.source === "lyrics" ? "完整歌词分析" : "歌曲信息兜底"}</small><p>{note.mood}</p><p>{note.impression}</p><div className="lt-chips">{note.sections.map((s, i) => <span key={i}>{time(s.at)} {s.kind === "chorus" ? "副歌" : s.kind === "intro" ? "前奏" : "间奏"}</span>)}</div><button onClick={() => void listenDb.notes.update(note.id, { favorite: !note.favorite }).then(listenChanged)}>{note.favorite ? "♥ 最喜欢" : "♡ 设为喜欢"}</button></article>)}</>}
-    {!!data?.stats.filter(s => s.day.startsWith("track:")).length && <details><summary>每首歌曲播放统计</summary>{data.stats.filter(s => s.day.startsWith("track:")).map(row => <p key={row.id}>{row.title} · 播放 {row.plays} 次 · 单曲循环 {row.loops} 次 · {hours(row.ms)}</p>)}</details>}
+    {!!visibleStats?.filter(s => s.day.startsWith("track:")).length && <details><summary>{view === "user" ? "主号共同听歌足迹" : "角色共同听歌足迹"}</summary><p>真实播放时长保存在本机；歌曲记录分别同步至酷狗账号。{pendingHistory ? `待同步 ${pendingHistory} 条，联网后自动重试。` : ""}</p>{visibleStats!.filter(s => s.day.startsWith("track:")).map(row => <p key={row.id}>{row.title} · 播放 {row.plays} 次 · 单曲循环 {row.loops} 次 · {hours(row.ms)}</p>)}</details>}
   </section>;
 }

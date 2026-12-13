@@ -5,7 +5,7 @@
 import { quoteListenLyric } from "@/lib/listen-together/quote";
 import { ListenInviteButton } from "./listen-invitation";
 import { MusicArtwork } from "./music-artwork";
-import { useLyricTranslation, type LyricMode } from "./use-lyric-translation";
+import { type LyricMode } from "./use-lyric-translation";
 import { parseListenLyrics } from "@/lib/listen-together/core";
 import { guardMusicOverlayFocus, stopMusicOverlayEvent } from "@/lib/music-overlay-interaction";
 
@@ -243,7 +243,7 @@ export default function MusicPlayer() {
     const parsedLyrics = useMemo(() => ({ current: parseListenLyrics(player.currentTrack?.lyrics).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics]);
     const [activeLyricIdx, setActiveLyricIdx] = useState(-1);
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
-    const translation = useLyricTranslation(player.currentTrack);
+    const translation = player.lyricTranslation;
 
     useEffect(() => {
         const lyrics = parsedLyrics.current;

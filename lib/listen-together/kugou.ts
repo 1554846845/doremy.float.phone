@@ -28,7 +28,7 @@ export async function assertKugouContext(ctx: KugouContext): Promise<void> {
   if (cred?.baseUrl === ctx.baseUrl) validateCredential(cred, ctx.accountId, ctx.owner);
   if (cfg.baseUrl !== ctx.baseUrl || (cred?.baseUrl === ctx.baseUrl ? cred.revision : "anonymous") !== ctx.revision) throw new Error("酷狗身份或 API 已变更，本次请求已取消");
 }
-const ALLOWED = new Set(["/login/qr/key", "/login/qr/create", "/login/qr/check", "/user/playlist", "/search", "/everyday/recommend", "/song/url", "/song/url/auth/merge", "/register/dev", "/user/verify", "/search/lyric", "/lyric", "/playlist/track/all", "/playlist/track/all/new", "/playlist/add", "/playlist/tracks/add"]);
+const ALLOWED = new Set(["/login/qr/key", "/login/qr/create", "/login/qr/check", "/user/playlist", "/search", "/everyday/recommend", "/song/url", "/song/url/auth/merge", "/register/dev", "/user/verify", "/search/lyric", "/lyric", "/playlist/track/all", "/playlist/track/all/new", "/playlist/add", "/playlist/tracks/add", "/playhistory/upload"]);
 const WRITES = new Set(["/playlist/add", "/playlist/tracks/add"]);
 export async function kugouRequest(ctx: KugouContext, path: string, params: Data = {}, signal?: AbortSignal): Promise<Data> {
   if (!ALLOWED.has(path) || Object.keys(params).some(k => /cookie|token|userid|auth|baseurl/i.test(k) && !k.startsWith("list_create_"))) throw new Error("不允许覆盖音乐账号上下文");
@@ -187,4 +187,26 @@ export async function addCharacterKugouSong(scope: ListenScope, track: KugouTrac
   if (existing.some(t => t.id === track.id)) return;
   const data = `${track.title.replace(/[|,]/g, " ")}|${track.kugou.hash}|${track.kugou.albumId || ""}|${track.kugou.audioId || ""}`;
   await kugouRequest(ctx, "/playlist/tracks/add", { listid: target.id, data });
+}
+
+// Retry the same timestamp/count on failure; each identity retains its own credentials.
+export async function syncListenHistory(scope: ListenScope): Promise<void> {
+  await withListenLock(`history-sync:${scope.accountId}`, async guard => {
+    const rows = await listenDb.historyUploads.where("accountId").equals(scope.accountId).filter(row => row.state === "pending").limit(50).toArray();
+    for (const row of rows) {
+      try {
+        await guard();
+        const characterId = row.owner.startsWith("character:") ? row.owner.slice(10) : scope.characterId;
+        const ctx = await kugouContext({ ...scope, characterId }, row.owner === "user" ? "user" : "character");
+        if (ctx.credential?.userid !== row.userid || ctx.baseUrl !== row.baseUrl) continue;
+        const mxid = Number(row.track.kugou?.audioId);
+        if (!Number.isSafeInteger(mxid) || mxid <= 0) throw new Error("歌曲缺少酷狗音乐 ID，记录已保留本地");
+        await kugouRequest(ctx, "/playhistory/upload", { mxid, time: Math.floor(row.at / 1000), pc: 1 });
+        await listenDb.historyUploads.update(row.id, { state: "synced", error: "" });
+      } catch (error) {
+        assertAccount(scope.accountId);
+        await listenDb.historyUploads.update(row.id, { error: error instanceof Error ? error.message : "同步失败" });
+      }
+    }
+  });
 }

@@ -182,7 +182,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({ msg, onUpdate, charN
 });
 
 export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
-    return <><MessageBubbleBody {...props} />{props.msg.listenMusic && <small className="listen-chat-tag">♪ {props.msg.listenMusic.title}</small>}</>;
+    return <MessageBubbleBody {...props} />;
 });
 
 function MeetingInviteBubble({

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, type RefObject } from "react";
+import { syncListenHistory } from "./kugou";
 import type { MusicTrack } from "../music-storage";
 import { notifyHeartbeatEvent } from "../heartbeat/events";
 import { scopeKey, type ListenScope } from "./core";
@@ -92,6 +93,9 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
       } catch { activeTogether = false; updateListenSnapshot(null); }
     };
     void refresh();
+    const sync = () => { if (scope && valid()) void syncListenHistory(scope).catch(() => undefined); };
+    sync(); const syncTimer = setInterval(sync, 15000);
+    window.addEventListener("online", sync);
     const run = async () => {
       if (busy || disposed || !scope || !track?.kugou) return; busy = true;
       try {
@@ -135,7 +139,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
     const timer = setInterval(() => { void run(); }, 1000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("active-account-changed", reset); window.addEventListener("storage", reset); window.addEventListener(LISTEN_UPDATED, refresh);
-    return () => { disposed = true; clearInterval(timer); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
+    return () => { disposed = true; clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
   }, [audioRef, track, stop]);
 }
 

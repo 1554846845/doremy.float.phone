@@ -14,7 +14,7 @@ globalThis.CustomEvent ||= class extends Event { constructor(type, init = {}) { 
 let account = "phone-a";
 const storageSignal = new Map();
 const window = new EventTarget();
-const localStorage = { getItem: key => storageSignal.get(key) ?? null };
+const localStorage = { getItem: key => storageSignal.get(key) ?? null, setItem: (key, value) => storageSignal.set(key, value), removeItem: key => storageSignal.delete(key) };
 let transport = async () => new Response(JSON.stringify({ status: 1, data: {} }));
 function load(file, mocks = {}, extra = {}) {
   const compiled = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -118,9 +118,24 @@ const tick = { scope, track, owner: "player-one", tick: "same-tick", start: midn
 await Promise.all([db.recordListenTick(tick), db.recordListenTick(tick)]);
 const stats = await db.loadListenStats(scope);
 assert.equal(stats.find(s => s.day === "total").ms, 2000);
+assert.equal((await db.loadUserListenStats(account)).find(s => s.day === "total").ms, 2000);
+assert.equal((await db.listenDb.historyUploads.toArray()).length, 2, "one durable cloud history record per identity");
 assert.equal(stats.find(s => s.day === core.localListenDay(midnight - 2000)).ms, 1000);
 assert.equal(stats.find(s => s.day === core.localListenDay(midnight)).ms, 1000);
 assert.equal(stats.find(s => s.day === `track:${track.id}`).plays, 1);
+const pendingUploads = await db.listenDb.historyUploads.toArray();
+for (const row of pendingUploads) await db.listenDb.historyUploads.update(row.id, { track: { ...row.track, kugou: { ...row.track.kugou, audioId: "456" } } });
+const historyCalls = [];
+transport = async (url, init) => { historyCalls.push({ url, body: JSON.parse(init.body) }); return Response.json({ status: 1 }); };
+transport = async () => { throw new TypeError("offline"); };
+await api.syncListenHistory(scope);
+assert.equal((await db.listenDb.historyUploads.where("state").equals("pending").toArray()).length, 2, "offline history remains available for retry");
+transport = async (url, init) => { historyCalls.push({ url, body: JSON.parse(init.body) }); return Response.json({ status: 1 }); };
+await api.syncListenHistory(scope); await api.syncListenHistory(scope);
+assert.equal(historyCalls.length, 2, "successful uploads are never resent");
+assert.ok(historyCalls.some(c => c.body.cookie.includes("userid=11")));
+assert.ok(historyCalls.some(c => c.body.cookie.includes("userid=22")));
+assert.ok(historyCalls.every(c => c.url.endsWith("/playhistory/upload") && c.body.mxid === 456));
 await db.recordListenTick({ ...tick, tick: "wrong-owner", owner: "player-two" });
 assert.equal((await db.loadListenStats(scope)).find(s => s.day === "total").ms, 2000);
 assert.equal((await db.loadListenStats(other)).length, 0);
@@ -308,7 +323,7 @@ const navigator = { locks: { request: async (name, _options, callback) => {
 } } };
 const playerModule = (extra = {}, storage = db, effects = []) => load("lib/listen-together/player.ts", {
   react: { useEffect: fn => effects.push(fn) }, "../heartbeat/events": { notifyHeartbeatEvent: () => {} },
-  "./core": core, "./storage": storage, "./runtime": runtime,
+  "./core": core, "./storage": storage, "./runtime": runtime, "./kugou": { syncListenHistory: async () => {} },
 }, { navigator, ...extra });
 const firstPlayer = playerModule(); const secondPlayer = playerModule();
 await firstPlayer.claimListenPlayer(scope);
@@ -344,7 +359,7 @@ const sampledPlayer = playerModule({ navigator: {}, document: doc, Date: PlayerC
 await sampledPlayer.claimListenPlayer(scope);
 sampledPlayer.useListenRuntime({ current: audio }, track, true, 0, 200, () => audio.pause());
 const cleanup = effects.map(fn => fn());
-const advance = async (seconds, patch = {}) => { clock += 1000; Object.assign(audio, { currentTime: seconds }, patch); interval[0](); await new Promise(resolve => setTimeout(resolve, 25)); };
+const advance = async (seconds, patch = {}) => { clock += 1000; Object.assign(audio, { currentTime: seconds }, patch); interval.at(-1)(); await new Promise(resolve => setTimeout(resolve, 25)); };
 await advance(1); assert.equal(samples.length, 1); assert.equal(samples[0].play, true);
 await advance(2, { paused: true }); assert.equal(samples.length, 1);
 await advance(80, { paused: false, seeking: true }); assert.equal(samples.length, 1);
@@ -371,12 +386,16 @@ const reactHarness = {
 class QueueAudio {
   constructor() { realAudio = this; this.handlers = new Map(); this.paused = true; this.currentTime = 0; this.duration = 200; this.readyState = 1; this.src = ""; }
   get currentSrc() { return this.src; }
+  getAttribute(name) { return name === "src" ? this.src || null : null; }
+  removeAttribute(name) { if (name === "src") this.src = ""; }
+  load() {}
   addEventListener(name, fn) { this.handlers.set(name, fn); }
   play() { this.paused = false; this.handlers.get("play")?.(); return Promise.resolve(); }
   pause() { this.paused = true; this.handlers.get("pause")?.(); }
 }
 const musicProvider = load("lib/music-context.tsx", {
   react: reactHarness, "react/jsx-runtime": jsx,
+  "./music-lyric-translation": { useLyricTranslation: () => ({ mode: "original", lines: {}, status: "", setMode: () => {} }) },
   "./music-storage": { getAudioBlob: async () => null, markTrackPlayed: async () => {} },
   "./music-service": {}, "./kv-db": { kvGet: () => null, kvSet: () => {}, registerKvMigration: () => {} },
   "./account-client": { loadActiveAccountId: () => account },
@@ -386,7 +405,7 @@ const musicProvider = load("lib/music-context.tsx", {
   "./listen-together/player": { claimListenPlayer: async () => {}, releaseListenPlayer: () => {}, useListenRuntime: () => {}, recordListenLoop: async () => {} },
   "./music-control-bridge": { registerMusicControlBridge: bridge => { liveBridge = bridge; } },
   "./music-queue": queueHelpers, "./music-float-settings": floatSettings,
-}, { Audio: QueueAudio });
+}, { Audio: QueueAudio, document: doc });
 let controls;
 function renderMusic() {
   hookIndex = 0; effectsToRun = [];
@@ -409,6 +428,45 @@ assert.notEqual(liveBridge.getState().currentTrack.id, "third", "actual shuffle 
 controls.setFloatEnabled(false); renderMusic();
 assert.equal(controls.floatEnabled, false); assert.equal(realAudio.paused, false, "permanent overlay close keeps music playing");
 await liveBridge.playTrack(track); renderMusic(); assert.equal(controls.floatEnabled, false, "a new song does not reopen disabled floating controls");
+// A cold restart restores the entire playlist and position without fetching/playing audio.
+realAudio.currentTime = 67; realAudio.handlers.get("timeupdate")(); controls.setPlayMode("repeat-one"); renderMusic();
+for (const hook of hooks) hook?.cleanup?.();
+hooks.length = 0; renderMusic();
+assert.equal(controls.currentTrack.id, track.id);
+assert.equal(controls.playMode, "repeat-one");
+assert.equal(liveBridge.getState().currentTime, 67);
+assert.equal(controls.queue.length, 3);
+assert.equal(realAudio.src, ""); assert.equal(realAudio.paused, true); assert.equal(controls.isPlaying, false);
+liveBridge.resume(); await new Promise(resolve => setTimeout(resolve, 20));
+realAudio.handlers.get("loadedmetadata")(); renderMusic();
+assert.equal(realAudio.currentTime, 67, "explicit resume resolves a fresh URL and seeks to the saved position");
+assert.equal(realAudio.paused, false);
+account = "phone-b"; window.dispatchEvent(new Event("active-account-changed")); renderMusic();
+assert.equal(controls.currentTrack, null); assert.equal(realAudio.paused, true);
+account = "phone-a"; window.dispatchEvent(new Event("active-account-changed")); renderMusic();
+assert.equal(controls.currentTrack.id, track.id); assert.equal(controls.isPlaying, false);
+assert.equal(liveBridge.getState().currentTime, 67);
+for (const hook of hooks) hook?.cleanup?.();
+// The lyric preference survives player unmount, and new tracks translate automatically.
+hooks.length = 0; let translatedSongs = [];
+const lyricsHook = load("lib/music-lyric-translation.ts", {
+  react: reactHarness,
+  "@/lib/account-client": { loadActiveAccountId: () => account },
+  "@/lib/listen-together/storage": db,
+  "@/lib/listen-together/translation": { translateMusicLyrics: async (_scope, song) => { translatedSongs.push(song.id); return { hello: "你好" }; } },
+});
+function renderLyrics(song) {
+  hookIndex = 0; effectsToRun = [];
+  const state = lyricsHook.useLyricTranslation(song); effectsToRun.forEach(fn => fn()); return state;
+}
+let lyricState = renderLyrics(track); assert.equal(lyricState.mode, "original");
+lyricState.setMode("bilingual"); renderLyrics(track);
+await new Promise(resolve => setTimeout(resolve, 20));
+for (const hook of hooks) hook?.cleanup?.(); hooks.length = 0;
+lyricState = renderLyrics(secondTrack);
+assert.equal(lyricState.mode, "bilingual");
+await new Promise(resolve => setTimeout(resolve, 20));
+assert.deepEqual(translatedSongs, [track.id, secondTrack.id]);
 for (const hook of hooks) hook?.cleanup?.();
 await db.listenDb.delete();
 console.log("Listen together: account cookies, stale requests, role ownership, lifetime/IDB locks, real playback/seek/pause/stall/midnight stats, audio/lyrics notes, replay cache, isolated context and remote-write fallback passed.");
