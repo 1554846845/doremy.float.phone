@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, type RefObject } from "react";
-import { syncListenHistory } from "./kugou";
+import { syncListenHistory, syncOfficialListening, syncListenCollections } from "./kugou";
 import type { MusicTrack } from "../music-storage";
 import { notifyHeartbeatEvent } from "../heartbeat/events";
 import { scopeKey, type ListenScope } from "./core";
@@ -93,7 +93,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
       } catch { activeTogether = false; updateListenSnapshot(null); }
     };
     void refresh();
-    const sync = () => { if (scope && valid()) void syncListenHistory(scope).catch(() => undefined); };
+    const sync = () => { if (scope && valid()) void Promise.allSettled([syncListenHistory(scope), syncOfficialListening(scope), syncListenCollections(scope)]); };
     sync(); const syncTimer = setInterval(sync, 15000);
     window.addEventListener("online", sync);
     const run = async () => {
@@ -112,7 +112,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
           activeTogether = cfg.together;
           // Count real media advancement only: no seek, stall, pause or long suspension credit.
           if (activeTogether && advanced > 0 && elapsed <= 10000 && advanced * 1000 <= elapsed + 1800 && !audio.seeking && audio.readyState >= 2) {
-            await recordListenTick({ scope, track, owner: tickOwner, tick: `${tickOwner}:${scopeKey(scope)}:${track.id}:${runId}:${++tick}`, start: now - Math.min(elapsed, advanced * 1000), end: now, play: !counted, loop: false }); counted = true;
+            await recordListenTick({ scope, track, owner: tickOwner, tick: `${tickOwner}:${scopeKey(scope)}:${track.id}:${runId}:${++tick}`, session: runId, start: now - Math.min(elapsed, advanced * 1000), end: now, play: !counted, loop: false }); counted = true;
           }
           const note = currentListenNote(scope, track.id);
           const section = note?.sections.find(s => s.kind !== "intro" && position >= s.at && position - s.at < 4 && advanced > 0 && advanced < 4);
@@ -139,7 +139,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
     const timer = setInterval(() => { void run(); }, 1000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("active-account-changed", reset); window.addEventListener("storage", reset); window.addEventListener(LISTEN_UPDATED, refresh);
-    return () => { disposed = true; clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
+    return () => { disposed = true; sync(); clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
   }, [audioRef, track, stop]);
 }
 

@@ -28,11 +28,12 @@ export async function assertKugouContext(ctx: KugouContext): Promise<void> {
   if (cred?.baseUrl === ctx.baseUrl) validateCredential(cred, ctx.accountId, ctx.owner);
   if (cfg.baseUrl !== ctx.baseUrl || (cred?.baseUrl === ctx.baseUrl ? cred.revision : "anonymous") !== ctx.revision) throw new Error("酷狗身份或 API 已变更，本次请求已取消");
 }
-const ALLOWED = new Set(["/login/qr/key", "/login/qr/create", "/login/qr/check", "/user/playlist", "/search", "/everyday/recommend", "/song/url", "/song/url/auth/merge", "/register/dev", "/user/verify", "/search/lyric", "/lyric", "/playlist/track/all", "/playlist/track/all/new", "/playlist/add", "/playlist/tracks/add", "/playhistory/upload"]);
+const ALLOWED = new Set(["/login/qr/key", "/login/qr/create", "/login/qr/check", "/user/playlist", "/search", "/everyday/recommend", "/song/url", "/song/url/auth/merge", "/register/dev", "/user/verify", "/search/lyric", "/lyric", "/playlist/track/all", "/playlist/track/all/new", "/playlist/add", "/playlist/tracks/add", "/playhistory/upload", "/user/listen/report", "/user/grade/info"]);
+const userWriteTargets = new WeakMap<KugouContext, string>();
 const WRITES = new Set(["/playlist/add", "/playlist/tracks/add"]);
 export async function kugouRequest(ctx: KugouContext, path: string, params: Data = {}, signal?: AbortSignal): Promise<Data> {
   if (!ALLOWED.has(path) || Object.keys(params).some(k => /cookie|token|userid|auth|baseurl/i.test(k) && !k.startsWith("list_create_"))) throw new Error("不允许覆盖音乐账号上下文");
-  if (WRITES.has(path) && (!ctx.owner.startsWith("character:") || !ctx.credential)) throw new Error("用户主号禁止歌单写操作");
+  if (WRITES.has(path) && (!ctx.credential || !ctx.owner.startsWith("character:") && !(ctx.owner === "user" && userWriteTargets.has(ctx) && (path === "/playlist/add" ? userWriteTargets.get(ctx) === "create" && params.name === "一起听收藏" : str(params.listid) === userWriteTargets.get(ctx))))) throw new Error("用户主号禁止歌单写操作");
   await assertKugouContext(ctx);
   await ctx.fence?.();
   const controller = new AbortController();
@@ -41,13 +42,13 @@ export async function kugouRequest(ctx: KugouContext, path: string, params: Data
   const timer = setTimeout(abort, 18000);
   try {
     // Explicit JSON cookie, never ambient browser cookies, URL credentials, or a global cookie jar.
-    const response = await fetch(`${ctx.baseUrl}${path}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
+    const response = await fetch(`${ctx.baseUrl}${path}${path === "/user/listen/report" || path === "/user/grade/info" ? `?timestamp=${Date.now()}` : ""}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({ ...params, timestamp: Date.now(), cookie: ctx.loginCookie || ctx.credential?.cookie || "userid=0; token=;" }) });
     const raw = object(await response.json()); const body = Object.keys(object(raw.body)).length ? object(raw.body) : raw;
     await assertKugouContext(ctx);
     await ctx.fence?.();
-    if (!response.ok || (body.error_code !== undefined && Number(body.error_code) !== 0) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error(`酷狗请求失败（${path} · ${str(body.error_code || body.errcode || response.status)}），请检查账号授权或服务状态`);
+    if (!response.ok || (body.error_code !== undefined && Number(body.error_code) !== 0) || (body.errcode !== undefined && Number(body.errcode) !== 0) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error(`酷狗请求失败（${path} · ${str(body.error_code || body.errcode || response.status)}），请检查账号授权或服务状态`);
     return body;
   } catch (e) {
     if (controller.signal.aborted) throw new Error("音乐请求已取消或超时");
@@ -144,7 +145,7 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
     ctx = await kugouContext(scope, "user");
   }
   const params = { hash: track.kugou.hash, album_id: track.kugou.albumId || "", album_audio_id: track.kugou.audioId || "", quality: "320", free_part: 0 };
-  let url = ""; let urls: string[] = []; let lastError = ""; let coverUrl = track.coverUrl;
+  let url = ""; let urls: string[] = []; let lastError = ""; let coverUrl = track.coverUrl; let audioId = track.kugou.audioId;
   // All fallbacks retain the user's identity and the exact song hash. Never use
   // the character's credentials or silently substitute another recording.
   for (const [path, quality] of [["/song/url/auth/merge", "320"], ["/song/url", "320"], ["/song/url", "128"]]) {
@@ -152,6 +153,7 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
     try {
       const body = await kugouRequest(ctx, path, { ...params, quality }, signal);
       const d = Object.keys(object(body.data)).length ? object(body.data) : body;
+      audioId ||= str(d.mixsongid || d.album_audio_id);
       coverUrl ||= str(object(d.trans_param).union_cover || d.img || d.cover).replace(/\{size\}/g, "400").replace(/^http:\/\//, "https://") || undefined;
       if (Number(d.is_free_part) === 1 || Number(d.is_trial) === 1 || Number(d.status) === 2) throw new Error(Number(d.errcode) === 20028 ? "酷狗要求设备安全验证，请在官方 App 验证主号后重试" : "音源仅提供试听或需要额外授权");
       const sources = [d.url, d.backup_url, d.backupUrl, d.play_url].flatMap(v => Array.isArray(v) ? v : [v]);
@@ -169,7 +171,7 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
     if (candidate) { const result = await kugouRequest(ctx, "/lyric", { id: candidate.id, accesskey: candidate.accesskey, fmt: "lrc", decode: true }, signal); lyrics = str(result.decodeContent || object(result.data).decodeContent); }
   } catch { /* Playback remains usable without lyrics. */ }
   await assertKugouContext(ctx);
-  return { url, urls, track: { ...track, lyrics, coverUrl } };
+  return { url, urls, track: { ...track, lyrics, coverUrl, kugou: { ...track.kugou, audioId } } };
 }
 export async function addCharacterKugouSong(scope: ListenScope, track: KugouTrack, playlistName: string, favorite: boolean, fence?: () => Promise<void>): Promise<void> {
   const ctx = await kugouContext(scope, "character");
@@ -206,6 +208,99 @@ export async function syncListenHistory(scope: ListenScope): Promise<void> {
       } catch (error) {
         assertAccount(scope.accountId);
         await listenDb.historyUploads.update(row.id, { error: error instanceof Error ? error.message : "同步失败" });
+      }
+    }
+  });
+}
+
+// Only this function can grant a user context access to the newly created list.
+export async function syncUserCollection(scope: ListenScope, track: KugouTrack, expected?: { userid: string; baseUrl: string }): Promise<void> {
+  const ctx = await kugouContext(scope, "user");
+  if (expected && (ctx.baseUrl !== expected.baseUrl || ctx.credential!.userid !== expected.userid)) throw new Error("主号已切换，收藏同步已取消");
+  const key = JSON.stringify([ctx.accountId, ctx.baseUrl, ctx.credential!.userid]);
+  await withListenLock(`user-collection:${key}`, async fence => {
+    ctx.fence = fence;
+    let binding = await listenDb.userCollections.get(key);
+    if (!binding?.listid) {
+      if (binding?.creating) throw new Error("专属歌单创建结果待确认；为保护原歌单，已停止自动创建和写入");
+      // Persist intent before the network call: an ambiguous timeout must never
+      // cause name-based adoption of an existing user playlist.
+      const before = await kugouPlaylists(scope, "user");
+      await listenDb.userCollections.put({ id: key, creating: true });
+      userWriteTargets.set(ctx, "create");
+      const result = await kugouRequest(ctx, "/playlist/add", { name: "一起听收藏", type: 0, is_pri: 1, list_create_userid: ctx.credential!.userid, list_create_listid: 0 });
+      const listid = str(object(result.data).listid || result.listid);
+      if (!/^\d+$/.test(listid) || Number(listid) <= 1 || before.some(p => p.id === listid)) throw new Error("专属歌单创建结果待确认");
+      binding = { id: key, listid, creating: false };
+      await listenDb.userCollections.put(binding);
+    }
+    const lists = await kugouPlaylists(scope, "user");
+    const target = lists.find(p => p.id === binding!.listid && !p.favorite && p.createUser === ctx.credential!.userid);
+    if (!target) throw new Error("无法确认专属歌单所有权，已停止写入");
+    const existing = await kugouPlaylistTracks(scope, "user", target.id);
+    if (existing.some(t => t.kugou.hash === track.kugou.hash)) return;
+    userWriteTargets.set(ctx, target.id);
+    const data = `${track.title.replace(/[|,]/g, " ")}|${track.kugou.hash}|${track.kugou.albumId || ""}|${track.kugou.audioId || ""}`;
+    await kugouRequest(ctx, "/playlist/tracks/add", { listid: target.id, data });
+  });
+}
+
+export async function queueUserCollection(scope: ListenScope, track: KugouTrack): Promise<void> {
+  const ctx = await kugouContext(scope, "user");
+  const id = JSON.stringify([scope.accountId, ctx.baseUrl, ctx.credential!.userid, track.id]);
+  if (!await listenDb.collectionUploads.get(id)) await listenDb.collectionUploads.put({ id, accountId: scope.accountId, baseUrl: ctx.baseUrl, userid: ctx.credential!.userid, track, state: "pending" });
+}
+
+export async function syncListenCollections(scope: ListenScope): Promise<void> {
+  await withListenLock(`collection-sync:${scope.accountId}`, async fence => {
+    const rows = await listenDb.collectionUploads.where("accountId").equals(scope.accountId).filter(r => r.state === "pending").limit(30).toArray();
+    for (const row of rows) try {
+      await fence();
+      const ctx = await kugouContext(scope, "user");
+      if (ctx.baseUrl !== row.baseUrl || ctx.credential!.userid !== row.userid) continue;
+      await syncUserCollection(scope, row.track as KugouTrack, row);
+      await listenDb.collectionUploads.update(row.id, { state: "synced", error: "" });
+    } catch (e) {
+      assertAccount(scope.accountId);
+      await listenDb.collectionUploads.update(row.id, { error: e instanceof Error ? e.message : "歌单同步失败" });
+    }
+  });
+}
+
+// Each real interval is consumed before POST. Uncertain responses are retained
+// as diagnostics, never automatically replayed and credited twice.
+export async function syncOfficialListening(scope: ListenScope): Promise<void> {
+  await withListenLock(`official-sync:${scope.accountId}`, async fence => {
+    const rows = await listenDb.officialUploads.where("accountId").equals(scope.accountId).toArray();
+    for (const row of rows) {
+      const duration = Math.floor((row.ms - row.consumed) / 1000) * 1000;
+      if (duration < 1000) continue;
+      try {
+        await fence();
+        const characterId = row.owner.startsWith("character:") ? row.owner.slice(10) : scope.characterId;
+        const ctx = await kugouContext({ ...scope, characterId }, row.owner === "user" ? "user" : "character");
+        ctx.fence = fence;
+        if (ctx.baseUrl !== row.baseUrl || ctx.credential!.userid !== row.userid || ctx.revision !== row.revision) continue;
+        const mixsongid = Number(row.track.kugou?.audioId);
+        if (!Number.isSafeInteger(mixsongid) || mixsongid <= 0) throw new Error("缺少 mixsongid，无法上报官方时长");
+        // Stable device IDs belong to this credential and API, never another account.
+        const deviceKey = `device:${JSON.stringify([ctx.accountId, ctx.baseUrl, row.owner, row.userid])}`;
+        const cookie = Object.fromEntries(ctx.credential!.cookie.split(";").map(v => { const i = v.indexOf("="); return [v.slice(0, i).trim(), v.slice(i + 1).trim()]; }));
+        const device = await listenDb.reportDevices.get(deviceKey);
+        const uuid = cookie.uuid || cookie.KUGOU_API_GUID || device?.uuid || crypto.randomUUID().replace(/-/g, "");
+        if (!device) await listenDb.reportDevices.put({ id: deviceKey, uuid });
+        const params = { uuid, mid: cookie.mid || cookie.KUGOU_API_MID || uuid, mixsongid };
+        const baseline = object((await kugouRequest(ctx, "/user/grade/info", { uuid, mid: params.mid })).data).d_sec;
+        if (!Number.isSafeInteger(Number(baseline)) || Number(baseline) < 0 || baseline == null) throw new Error("无法读取官方累计秒数，未提交时长");
+        await listenDb.officialUploads.update(row.id, { consumed: row.consumed + duration, started: true, error: "上报结果待确认，请勿重复补报" });
+        try { await kugouRequest(ctx, "/user/listen/report", { ...params, event: "start" }); } catch { /* End and grade sync remain independent. */ }
+        await fence();
+        const result = object((await kugouRequest(ctx, "/user/listen/report", { ...params, event: "end", duration, state: "分段播放", d_sec: Number(baseline), diff_sec: duration / 1000 })).data);
+        await listenDb.officialUploads.update(row.id, { playbackAccepted: result.playback_accepted === true, gradeSynced: result.grade_synced === true,
+          error: result.playback_accepted === true && result.grade_synced === true ? "" : "官方播放或时长仅部分接收，请检查 API 与授权；未重复补报" });
+      } catch (e) {
+        assertAccount(scope.accountId);
+        await listenDb.officialUploads.update(row.id, { error: e instanceof Error ? e.message : "官方上报失败" });
       }
     }
   });

@@ -107,6 +107,80 @@ assert.equal((await api.kugouPlaylistTracks(scope, "user", "7"))[0].kugou.audioI
 assert.equal((await api.resolveKugouAudio(scope, track)).url, "https://cdn.test/full.mp3");
 assert.ok(audioCalls.every(c => c.body.cookie.includes("userid=11")), "fallback never borrows character credentials");
 
+// The user's existing same-name list and favorites must never be adopted.
+const collectionCalls = []; let dedicatedCreated = false; let hasSong = false;
+transport = async (url, init) => {
+  const body = JSON.parse(init.body); collectionCalls.push({ url, body });
+  if (url.endsWith("/user/playlist")) return Response.json({ status: 1, data: { info: [
+    { listid: 1, name: "我喜欢", list_create_userid: 11 },
+    { listid: 7, name: "一起听收藏", list_create_userid: 11 },
+    ...(dedicatedCreated ? [{ listid: 8, name: "一起听收藏", list_create_userid: 11 }] : [])
+  ] } });
+  if (url.endsWith("/playlist/add")) { dedicatedCreated = true; return Response.json({ status: 1, data: { listid: 8 } }); }
+  if (url.endsWith("/playlist/track/all/new")) return Response.json({ status: 1, data: { songs: hasSong ? [{ hash, songname: "夜行" }] : [] } });
+  if (url.endsWith("/playlist/tracks/add")) { assert.equal(body.listid, "8"); hasSong = true; }
+  return Response.json({ status: 1 });
+};
+await api.syncUserCollection(scope, track);
+await api.syncUserCollection(scope, track);
+assert.equal(collectionCalls.filter(c => c.url.endsWith("/playlist/add")).length, 1);
+assert.equal(collectionCalls.filter(c => c.url.endsWith("/playlist/tracks/add")).length, 1);
+assert.ok(collectionCalls.every(c => c.body.cookie.includes("userid=11")));
+await assert.rejects(api.kugouRequest(await api.kugouContext(scope, "user"), "/playlist/tracks/add", { listid: 7, data: "bad" }), /禁止/);
+
+// Both official identities consume only measured intervals, with uncached queries.
+for (const [owner, userid] of [["user", "11"], ["character:mio", "22"]]) {
+  const cred = await db.listenDb.credentials.get(db.credentialKey(account, owner));
+  await db.listenDb.officialUploads.put({ id: `official-${userid}`, accountId: account, owner, userid, baseUrl: cfg.baseUrl, revision: cred.revision,
+    track: { ...track, kugou: { ...track.kugou, audioId: "456" } }, ms: 30400, consumed: 0, started: false });
+}
+const officialCalls = [];
+transport = async (url, init) => {
+  const body = JSON.parse(init.body); officialCalls.push({ url, body });
+  return Response.json({ status: 1, data: url.includes("/user/grade/info?") ? { d_sec: 1200 } : { playback_accepted: true, grade_synced: true } });
+};
+await api.syncOfficialListening(scope);
+assert.equal(officialCalls.length, 6);
+const ends = officialCalls.filter(c => c.body.event === "end");
+assert.equal(ends.length, 2);
+assert.ok(ends.every(c => c.body.duration === 30000 && c.body.diff_sec === 30 && c.body.d_sec === 1200));
+assert.ok(officialCalls.every(c => c.url.includes("?timestamp=") && c.body.uuid.length === 32));
+assert.notEqual(ends[0].body.uuid, ends[1].body.uuid);
+assert.ok(ends.some(c => c.body.cookie.includes("userid=11")) && ends.some(c => c.body.cookie.includes("userid=22")));
+await api.syncOfficialListening(scope);
+assert.equal(officialCalls.length, 6, "acknowledged intervals cannot be resent");
+await db.listenDb.officialUploads.update("official-11", { ms: 35400 });
+transport = async (url) => {
+  if (url.includes("/user/grade/info?")) return Response.json({ status: 1, data: { d_sec: 1230 } });
+  throw new Error("ambiguous timeout");
+};
+await api.syncOfficialListening(scope);
+assert.equal((await db.listenDb.officialUploads.get("official-11")).consumed, 35000, "uncertain POST is not retried");
+await api.syncOfficialListening(scope);
+// A credential replacement never receives a previous login's intervals.
+const oldOfficial = await db.listenDb.officialUploads.get("official-22");
+await db.listenDb.officialUploads.update(oldOfficial.id, { ms: 60400 });
+const replacement = await db.listenDb.credentials.get(db.credentialKey(account, "character:mio"));
+await db.saveCredential({ ...replacement, revision: randomUUID() });
+let staleCalls = 0;
+transport = async () => { staleCalls++; throw Error("must not send"); };
+await api.syncOfficialListening(scope);
+assert.equal(staleCalls, 0);
+await db.saveCredential(replacement);
+// Creation results cannot redirect writes into an existing list.
+await db.listenDb.userCollections.clear();
+let unsafeAdds = 0;
+transport = async (url) => {
+  if (url.endsWith("/user/playlist")) return Response.json({ status: 1, data: { info: [{ listid: 7, name: "一起听收藏", list_create_userid: 11 }] } });
+  if (url.endsWith("/playlist/add")) return Response.json({ status: 1, data: { listid: 7 } });
+  unsafeAdds++; return Response.json({ status: 1 });
+};
+await assert.rejects(api.syncUserCollection(scope, track), /待确认/);
+await assert.rejects(api.syncUserCollection(scope, track), /待确认/);
+assert.equal(unsafeAdds, 0);
+await db.listenDb.userCollections.clear();
+await db.listenDb.officialUploads.clear();
+
 // Atomic IDB leases: separate callers cannot both become owner; fencing rejects old stats writes.
 const claims = await Promise.all([db.claimLease("test-lock", "one", 10000), db.claimLease("test-lock", "two", 10000)]);
 assert.equal(claims.filter(Boolean).length, 1);
@@ -114,12 +188,16 @@ await db.releaseLease("test-lock", "two"); assert.equal(await db.claimLease("tes
 await db.releaseLease("test-lock", "one"); assert.equal(await db.claimLease("test-lock", "three", 10000), true);
 await db.claimLease(`player:${account}`, "player-one", 10000);
 const midnight = new Date(2026, 11, 14, 0, 0, 1).getTime();
-const tick = { scope, track, owner: "player-one", tick: "same-tick", start: midnight - 2000, end: midnight, play: true, loop: false };
+const tick = { scope, track, owner: "player-one", tick: "same-tick", session: "real-session", start: midnight - 2000, end: midnight, play: true, loop: false };
 await Promise.all([db.recordListenTick(tick), db.recordListenTick(tick)]);
 const stats = await db.loadListenStats(scope);
 assert.equal(stats.find(s => s.day === "total").ms, 2000);
 assert.equal((await db.loadUserListenStats(account)).find(s => s.day === "total").ms, 2000);
 assert.equal((await db.listenDb.historyUploads.toArray()).length, 2, "one durable cloud history record per identity");
+const measuredOfficial = await db.listenDb.officialUploads.toArray();
+assert.equal(measuredOfficial.length, 2, "same real sampling transaction queues both official identities");
+assert.ok(measuredOfficial.every(r => r.ms === 2000 && r.consumed === 0), "duplicate ticks cannot inflate official seconds");
+assert.equal((await db.listenDb.collectionUploads.toArray()).length, 1, "co-listened song is durably queued for the user collection");
 assert.equal(stats.find(s => s.day === core.localListenDay(midnight - 2000)).ms, 1000);
 assert.equal(stats.find(s => s.day === core.localListenDay(midnight)).ms, 1000);
 assert.equal(stats.find(s => s.day === `track:${track.id}`).plays, 1);
@@ -323,7 +401,7 @@ const navigator = { locks: { request: async (name, _options, callback) => {
 } } };
 const playerModule = (extra = {}, storage = db, effects = []) => load("lib/listen-together/player.ts", {
   react: { useEffect: fn => effects.push(fn) }, "../heartbeat/events": { notifyHeartbeatEvent: () => {} },
-  "./core": core, "./storage": storage, "./runtime": runtime, "./kugou": { syncListenHistory: async () => {} },
+  "./core": core, "./storage": storage, "./runtime": runtime, "./kugou": { syncListenHistory: async () => {}, syncOfficialListening: async () => {}, syncListenCollections: async () => {} },
 }, { navigator, ...extra });
 const firstPlayer = playerModule(); const secondPlayer = playerModule();
 await firstPlayer.claimListenPlayer(scope);

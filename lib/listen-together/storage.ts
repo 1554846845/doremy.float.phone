@@ -8,7 +8,14 @@ export type PlaylistItem = { id: string; scope: string; track: MusicTrack; remar
 export type Stats = { id: string; scope: string; day: string; ms: number; plays: number; loops: number; title?: string };
 export type HistoryUpload = { id: string; accountId: string; owner: string; userid: string; baseUrl: string; track: MusicTrack; at: number; state: "pending" | "synced"; error?: string };
 export const userStatsKey = (account: string, userid: string, baseUrl: string) => JSON.stringify([account, "user", userid, baseUrl]);
+export type OfficialUpload = { id: string; accountId: string; owner: string; userid: string; baseUrl: string; revision: string; track: MusicTrack; ms: number; consumed: number; started: boolean; error?: string; playbackAccepted?: boolean; gradeSynced?: boolean };
+export type UserCollection = { id: string; listid?: string; creating: boolean };
+export type CollectionUpload = { id: string; accountId: string; userid: string; baseUrl: string; track: MusicTrack; state: "pending" | "synced"; error?: string };
 class ListenDatabase extends Dexie {
+  reportDevices!: Table<{ id: string; uuid: string }, string>;
+  officialUploads!: Table<OfficialUpload, string>;
+  userCollections!: Table<UserCollection, string>;
+  collectionUploads!: Table<CollectionUpload, string>;
   historyUploads!: Table<HistoryUpload, string>;
   settings!: Table<{ id: string; value: KugouSettings }, string>;
   credentials!: Table<Credential, string>;
@@ -28,6 +35,7 @@ class ListenDatabase extends Dexie {
     this.version(2).stores({ remotePlaylists: "id" });
     this.version(3).stores({ translations: "id,scope" });
     this.version(4).stores({ historyUploads: "id,accountId,state" });
+    this.version(5).stores({ reportDevices: "id", officialUploads: "id,accountId", userCollections: "id", collectionUploads: "id,accountId,state" });
   }
 }
 export const listenDb = new ListenDatabase();
@@ -104,9 +112,9 @@ export async function loadUserListenStats(account: string): Promise<Stats[]> {
   const rows = await listenDb.stats.where("scope").equals(userStatsKey(account, credential.userid, cfg.baseUrl)).toArray();
   assertAccount(account); return rows;
 }
-export async function recordListenTick(input: { scope: ListenScope; track: MusicTrack; owner: string; tick: string; start: number; end: number; play: boolean; loop: boolean }): Promise<void> {
+export async function recordListenTick(input: { scope: ListenScope; track: MusicTrack; owner: string; tick: string; start: number; end: number; play: boolean; loop: boolean; session?: string }): Promise<void> {
   const key = scopeKey(input.scope);
-  await listenDb.transaction("rw", [listenDb.stats, listenDb.markers, listenDb.leases, listenDb.credentials, listenDb.settings, listenDb.historyUploads], async () => {
+  await listenDb.transaction("rw", [listenDb.stats, listenDb.markers, listenDb.leases, listenDb.credentials, listenDb.settings, listenDb.historyUploads, listenDb.officialUploads, listenDb.collectionUploads], async () => {
     assertAccount(input.scope.accountId);
     const lease = await listenDb.leases.get(`player:${input.scope.accountId}`);
     if (lease?.owner !== input.owner || lease.until <= Date.now() || await listenDb.markers.get(input.tick)) return;
@@ -124,6 +132,16 @@ export async function recordListenTick(input: { scope: ListenScope; track: Music
     for (const statsKey of keys) {
       for (const part of splitListenInterval(input.end - ms, input.end)) await add(statsKey, part.day, part.ms);
       await add(statsKey, "total", ms); await add(statsKey, `track:${input.track.id}`, ms, true);
+    }
+    if (ms > 0 && input.session) for (const identity of identities) {
+      const id = JSON.stringify([input.session, identity.owner, identity.userid, identity.revision]);
+      const row = await listenDb.officialUploads.get(id) || { id, accountId: identity.accountId, owner: identity.owner, userid: identity.userid, baseUrl: identity.baseUrl, revision: identity.revision, track: { ...input.track, lyrics: undefined }, ms: 0, consumed: 0, started: false };
+      row.ms += ms;
+      await listenDb.officialUploads.put(row);
+    }
+    if (input.play && user) {
+      const id = JSON.stringify([user.accountId, user.baseUrl, user.userid, input.track.id]);
+      if (!await listenDb.collectionUploads.get(id)) await listenDb.collectionUploads.put({ id, accountId: user.accountId, baseUrl: user.baseUrl, userid: user.userid, track: { ...input.track, lyrics: undefined }, state: "pending" });
     }
     if (input.play) for (const identity of identities) {
       const id = JSON.stringify([input.tick, identity.owner, identity.userid]);

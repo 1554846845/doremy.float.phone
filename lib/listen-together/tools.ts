@@ -7,7 +7,7 @@ import { loadCharacters } from "../character-storage";
 import { LISTEN_TOOLS, LISTEN_CAPABILITY_ID } from "./definitions";
 import { assertAccount, listenDb, listCharacterMusic, loadListenSettings, listenChanged, withListenLock, type PlaylistItem } from "./storage";
 import { scopeKey, type KugouTrack, type ListenScope } from "./core";
-import { addCharacterKugouSong, searchKugou, recommendKugou, kugouPlaylists, kugouPlaylistTracks } from "./kugou";
+import { queueUserCollection, syncListenCollections, addCharacterKugouSong, searchKugou, recommendKugou, kugouPlaylists, kugouPlaylistTracks } from "./kugou";
 import { getListenSnapshot } from "./runtime";
 
 export const isListenTool = (name: string) => LISTEN_TOOLS.some(t => t.name === name);
@@ -19,6 +19,7 @@ export async function saveCharacterMusic(scope: ListenScope, track: KugouTrack, 
     const id = JSON.stringify([key, track.id, favorite ? "heart" : playlistName]);
     const row: PlaylistItem = { id, scope: key, track, remark: remark.slice(0, 1800), playlistName, favorite, remote: "pending", at: Date.now() };
     await listenDb.playlist.put(row); listenChanged();
+    try { await queueUserCollection(scope, track); void syncListenCollections(scope).catch(() => undefined); } catch { /* Character collection remains independently available. */ }
     try { await addCharacterKugouSong(scope, track, playlistName, favorite, fence); await fence(); assertAccount(scope.accountId); row.remote = "synced"; await listenDb.playlist.put(row); }
     catch { /* Local record is explicitly pending, never claim remote success. */ }
     listenChanged(); return row;

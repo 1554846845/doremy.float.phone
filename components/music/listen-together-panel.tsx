@@ -11,7 +11,7 @@ import { useMusicPlayer } from "@/lib/music-context";
 import { getInternalCapability, loadInternalCapabilities, saveInternalCapabilities } from "@/lib/internal-capability-storage";
 import { LISTEN_CAPABILITY_ID } from "@/lib/listen-together/definitions";
 import { DEFAULT_LISTEN_SETTINGS, assertAccount, credentialKey, listenDb, loadListenSettings, saveListenSettings, saveCredential, listNotes, listCharacterMusic, loadListenStats, loadUserListenStats, listenChanged, type KugouSettings } from "@/lib/listen-together/storage";
-import { syncListenHistory, searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
+import { syncOfficialListening, syncListenCollections, syncListenHistory, searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
 import { parseListenLyrics, lyricWindow, localListenDay, type ListenScope, type KugouTrack } from "@/lib/listen-together/core";
 import { saveCharacterMusic } from "@/lib/listen-together/tools";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
@@ -36,7 +36,7 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   const player = useMusicPlayer();
   useEffect(() => {
     if (!ready || !account || !cfg.characterId) return;
-    const sync = () => { void syncListenHistory({ accountId: account, characterId: cfg.characterId }).catch(() => undefined); };
+    const sync = () => { void Promise.allSettled([syncListenHistory({ accountId: account, characterId: cfg.characterId }), syncOfficialListening({ accountId: account, characterId: cfg.characterId }), syncListenCollections({ accountId: account, characterId: cfg.characterId })]); };
     sync(); window.addEventListener("online", sync);
     return () => window.removeEventListener("online", sync);
   }, [ready, account, cfg.characterId]);
@@ -53,6 +53,13 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   const visibleStats = view === "user" ? data?.userStats : data?.stats;
   const identity = data?.credentials.find(c => c.owner === (view === "user" ? "user" : `character:${cfg.characterId}`));
   const pendingHistory = data?.uploads.filter(row => row.owner === identity?.owner && row.userid === identity?.userid && row.baseUrl === cfg.baseUrl && row.state === "pending").length || 0;
+  const syncErrors = useLiveQuery(async () => {
+    if (!identity) return [];
+    const rows = await listenDb.officialUploads.where("accountId").equals(account).toArray();
+    const collections = await listenDb.collectionUploads.where("accountId").equals(account).toArray();
+    return [...rows.filter(r => r.owner === identity.owner && r.userid === identity.userid && r.baseUrl === cfg.baseUrl && r.revision === identity.revision).map(r => r.error),
+      ...(identity.owner === "user" ? collections.filter(r => r.userid === identity.userid && r.baseUrl === cfg.baseUrl).map(r => r.error) : [])].filter((e): e is string => !!e).slice(-3);
+  }, [account, identity?.owner, identity?.userid, identity?.revision, cfg.baseUrl]);
   const playlistIdentity = data?.credentials.map(c => `${c.owner}:${c.userid}:${c.revision}`).sort().join("|") || "";
   const playlistKey = JSON.stringify([account, cfg.baseUrl, cfg.characterId, view, playlistIdentity]);
   const playlists = playlistResult?.key === playlistKey ? playlistResult.rows : [];
@@ -197,6 +204,6 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     {tracks.map(track => <div className="lt-list" key={track.id}><button className="lt-song" disabled={busy} onClick={() => void play(track, tracks)}><Play size={15} /><span><strong>{track.title}</strong><small>{track.artist} · {time(track.duration)}</small></span></button><button title="加入共享队列" onClick={() => void getMusicControlBridge()?.addToQueue([track])}>＋</button></div>)}
     {view === "character" && <><h3>角色本地收藏与备注</h3>{data?.local.map(row => <article className="lt-note" key={row.id}><button onClick={() => void play(row.track as KugouTrack)}>{row.track.title}</button><small>{row.remote === "synced" ? "酷狗已同步" : "酷狗待同步，本地已保存"}</small><p>{row.remark || "暂无备注"}</p>{row.remote === "pending" && <button disabled={busy} onClick={() => void run(async () => { const saved = await saveCharacterMusic(scope, row.track as KugouTrack, row.remark, row.playlistName || "一起听收藏", row.favorite); setStatus(saved.remote === "synced" ? "角色歌单已同步" : "酷狗仍不可用，已保留本地备注"); })}>重试同步</button>}</article>)}</>}
     {view === "notes" && <><p className="lt-muted"><BookOpen size={14} />独立存储，不占用日常长期记忆与游戏记忆。</p>{!data?.notes.length && <p>首次播放新歌后，会在这里留下笔记。</p>}{data?.notes.map(note => <article className="lt-note" key={note.id}><h3>{note.track.title}</h3><small>{note.source === "audio" ? "完整音频理解" : note.source === "lyrics" ? "完整歌词分析" : "歌曲信息兜底"}</small><p>{note.mood}</p><p>{note.impression}</p><div className="lt-chips">{note.sections.map((s, i) => <span key={i}>{time(s.at)} {s.kind === "chorus" ? "副歌" : s.kind === "intro" ? "前奏" : "间奏"}</span>)}</div><button onClick={() => void listenDb.notes.update(note.id, { favorite: !note.favorite }).then(listenChanged)}>{note.favorite ? "♥ 最喜欢" : "♡ 设为喜欢"}</button></article>)}</>}
-    {!!visibleStats?.filter(s => s.day.startsWith("track:")).length && <details><summary>{view === "user" ? "主号共同听歌足迹" : "角色共同听歌足迹"}</summary><p>真实播放时长保存在本机；歌曲记录分别同步至酷狗账号。{pendingHistory ? `待同步 ${pendingHistory} 条，联网后自动重试。` : ""}</p>{visibleStats!.filter(s => s.day.startsWith("track:")).map(row => <p key={row.id}>{row.title} · 播放 {row.plays} 次 · 单曲循环 {row.loops} 次 · {hours(row.ms)}</p>)}</details>}
+    {!!visibleStats?.filter(s => s.day.startsWith("track:")).length && <details><summary>{view === "user" ? "主号共同听歌足迹" : "角色共同听歌足迹"}</summary><p>本机记录真实播放时长，并向双方酷狗账号提交播放记录与时长；官方累计分钟数以酷狗实际入账为准。{pendingHistory ? `待同步 ${pendingHistory} 条，联网后自动重试。` : ""}</p>{syncErrors?.map((error, index) => <p role="status" key={index}>{error}</p>)}{visibleStats!.filter(s => s.day.startsWith("track:")).map(row => <p key={row.id}>{row.title} · 播放 {row.plays} 次 · 单曲循环 {row.loops} 次 · {hours(row.ms)}</p>)}</details>}
   </section>;
 }
