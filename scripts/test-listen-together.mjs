@@ -176,29 +176,60 @@ for (const [owner, userid] of [["user", "11"], ["character:mio", "22"]]) {
   await db.listenDb.officialUploads.put({ id: `official-${userid}`, accountId: account, owner, userid, baseUrl: cfg.baseUrl, revision: cred.revision,
     track: { ...track, kugou: { ...track.kugou, audioId: "456" } }, ms: 30400, consumed: 0, started: false });
 }
-const officialCalls = [];
+const officialCalls = []; const totals = new Map();
 transport = async (url, init) => {
   const body = JSON.parse(init.body); officialCalls.push({ url, body });
-  return Response.json({ status: 1, data: url.includes("/user/grade/info?") ? { d_sec: 1200 } : { playback_accepted: true, grade_synced: true } });
+  const uid = body.cookie.includes("userid=11") ? "11" : "22";
+  if (url.includes("/user/grade/info?")) {
+    if (body.diff_sec != null) totals.set(uid, body.d_sec);
+    return Response.json({ status: 1, data: { d_sec: totals.get(uid) || 1200 } });
+  }
+  return Response.json({ status: 1 });
 };
 await api.syncOfficialListening(scope);
-assert.equal(officialCalls.length, 6);
-const ends = officialCalls.filter(c => c.body.event === "end");
-assert.equal(ends.length, 2);
-assert.ok(ends.every(c => c.body.duration === 30000 && c.body.diff_sec === 30 && c.body.d_sec === 1200));
+const beats = officialCalls.filter(c => c.body.diff_sec != null);
+assert.equal(beats.length, 2);
+assert.ok(beats.every(c => c.body.diff_sec === 30 && c.body.d_sec === 1230));
+assert.equal(officialCalls.filter(c => c.body.event === "start").length, 2);
+assert.equal(officialCalls.filter(c => c.body.event === "end").length, 0, "heartbeats cannot fabricate song ends");
 assert.ok(officialCalls.every(c => c.url.includes("?timestamp=") && c.body.uuid.length === 32));
-assert.notEqual(ends[0].body.uuid, ends[1].body.uuid);
-assert.ok(ends.some(c => c.body.cookie.includes("userid=11")) && ends.some(c => c.body.cookie.includes("userid=22")));
+assert.notEqual(beats[0].body.uuid, beats[1].body.uuid);
+assert.ok(beats.some(c => c.body.cookie.includes("userid=11")) && beats.some(c => c.body.cookie.includes("userid=22")));
+assert.equal((await db.listenDb.officialUploads.get("official-11")).officialSeconds, 1230);
+const sent = officialCalls.length;
 await api.syncOfficialListening(scope);
-assert.equal(officialCalls.length, 6, "acknowledged intervals cannot be resent");
+assert.equal(officialCalls.length, sent);
+await db.listenDb.officialUploads.update("official-11", { finished: true, completed: true });
+await api.syncOfficialListening(scope);
+const ends = officialCalls.filter(c => c.body.event === "end");
+assert.equal(ends.length, 1);
+assert.equal(ends[0].body.duration, 30400);
+assert.equal(ends[0].body.state, "完整播放");
+await api.syncOfficialListening(scope);
+assert.equal(officialCalls.filter(c => c.body.event === "end").length, 1);
 await db.listenDb.officialUploads.update("official-11", { ms: 35400 });
-transport = async (url) => {
-  if (url.includes("/user/grade/info?")) return Response.json({ status: 1, data: { d_sec: 1230 } });
+transport = async (url, init) => {
+  const body = JSON.parse(init.body);
+  if (url.includes("/user/grade/info?") && body.diff_sec == null) return Response.json({ status: 1, data: { d_sec: 1230 } });
   throw new Error("ambiguous timeout");
 };
 await api.syncOfficialListening(scope);
 assert.equal((await db.listenDb.officialUploads.get("official-11")).consumed, 35000, "uncertain POST is not retried");
 await api.syncOfficialListening(scope);
+// CSCC start/end survive failure of the independent cumulative-time query.
+await db.listenDb.officialUploads.update("official-11", { started: false, finished: true, endSent: false });
+const isolatedEvents = [];
+transport = async (url, init) => {
+  if (url.includes("/user/grade/info?")) throw Error("grade unavailable");
+  isolatedEvents.push(JSON.parse(init.body).event);
+  return Response.json({ status: 1 });
+};
+await api.syncOfficialListening(scope);
+assert.deepEqual(isolatedEvents, ["start", "end"]);
+await db.listenDb.officialUploads.update("official-11", { ms: 36400 });
+await api.syncOfficialListening(scope);
+assert.equal((await db.listenDb.officialUploads.get("official-11")).consumed, 35000, "query failures never discard unsubmitted credit");
+await db.listenDb.officialUploads.update("official-11", { ms: 35400 });
 // A credential replacement never receives a previous login's intervals.
 const oldOfficial = await db.listenDb.officialUploads.get("official-22");
 await db.listenDb.officialUploads.update(oldOfficial.id, { ms: 60400 });
@@ -488,7 +519,7 @@ let clock = Date.now();
 class PlayerClock extends Date { static now() { return clock; } }
 const doc = new EventTarget(); doc.hidden = false;
 const effects = []; const interval = []; const samples = [];
-const audio = { currentTime: 0, duration: 200, paused: false, seeking: false, readyState: 4, pause() { this.paused = true; } };
+const audio = Object.assign(new EventTarget(), { currentTime: 0, duration: 200, paused: false, seeking: false, readyState: 4, pause() { this.paused = true; } });
 const sampledPlayer = playerModule({ navigator: {}, document: doc, Date: PlayerClock, setInterval: fn => { interval.push(fn); return interval.length; }, clearInterval: () => {} }, { ...db, recordListenTick: async input => { samples.push(input); await db.recordListenTick(input); } }, effects);
 await sampledPlayer.claimListenPlayer(scope);
 sampledPlayer.useListenRuntime({ current: audio }, track, true, 0, 200, () => audio.pause());

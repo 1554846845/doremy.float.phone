@@ -278,14 +278,18 @@ export async function syncListenCollections(scope: ListenScope): Promise<void> {
   });
 }
 
-// Each real interval is consumed before POST. Uncertain responses are retained
-// as diagnostics, never automatically replayed and credited twice.
+// The timer is a scheduler, never a source of credited listening time.
 export async function syncOfficialListening(scope: ListenScope): Promise<void> {
   await withListenLock(`official-sync:${scope.accountId}`, async fence => {
     const rows = await listenDb.officialUploads.where("accountId").equals(scope.accountId).toArray();
     for (const row of rows) {
       const duration = Math.floor((row.ms - row.consumed) / 1000) * 1000;
-      if (duration < 1000) continue;
+      if (row.started && duration < 1000 && (!row.finished || row.endSent)) continue;
+      const diagnostics = row.diagnostics || [];
+      const log = async (stage: string, ok: boolean, seconds?: number, message?: string) => {
+        diagnostics.push({ at: Date.now(), stage, ok, seconds, message });
+        await listenDb.officialUploads.update(row.id, { diagnostics: diagnostics.slice(-12), ...(message ? { error: message } : {}) });
+      };
       try {
         await fence();
         const characterId = row.owner.startsWith("character:") ? row.owner.slice(10) : scope.characterId;
@@ -294,24 +298,51 @@ export async function syncOfficialListening(scope: ListenScope): Promise<void> {
         if (ctx.baseUrl !== row.baseUrl || ctx.credential!.userid !== row.userid || ctx.revision !== row.revision) continue;
         const mixsongid = Number(row.track.kugou?.audioId);
         if (!Number.isSafeInteger(mixsongid) || mixsongid <= 0) throw new Error("缺少 mixsongid，无法上报官方时长");
-        // Stable device IDs belong to this credential and API, never another account.
         const deviceKey = `device:${JSON.stringify([ctx.accountId, ctx.baseUrl, row.owner, row.userid])}`;
         const cookie = Object.fromEntries(ctx.credential!.cookie.split(";").map(v => { const i = v.indexOf("="); return [v.slice(0, i).trim(), v.slice(i + 1).trim()]; }));
         const device = await listenDb.reportDevices.get(deviceKey);
-        const uuid = cookie.uuid || cookie.KUGOU_API_GUID || device?.uuid || crypto.randomUUID().replace(/-/g, "");
+        const uuid = (cookie.uuid || cookie.KUGOU_API_GUID || device?.uuid || crypto.randomUUID()).replace(/-/g, "");
         if (!device) await listenDb.reportDevices.put({ id: deviceKey, uuid });
         const params = { uuid, mid: cookie.mid || cookie.KUGOU_API_MID || uuid, mixsongid };
-        const baseline = object((await kugouRequest(ctx, "/user/grade/info", { uuid, mid: params.mid })).data).d_sec;
-        if (!Number.isSafeInteger(Number(baseline)) || Number(baseline) < 0 || baseline == null) throw new Error("无法读取官方累计秒数，未提交时长");
-        await listenDb.officialUploads.update(row.id, { consumed: row.consumed + duration, started: true, error: "上报结果待确认，请勿重复补报" });
-        try { await kugouRequest(ctx, "/user/listen/report", { ...params, event: "start" }); } catch { /* End and grade sync remain independent. */ }
+        // Playback events must not depend on availability of the grade query.
+        if (!row.started) {
+          await listenDb.officialUploads.update(row.id, { started: true });
+          try { await kugouRequest(ctx, "/user/listen/report", { ...params, event: "start" }); await log("start", true); }
+          catch (e) { await log("start", false, undefined, e instanceof Error ? e.message : "开始上报失败"); }
+        }
+        if (row.finished && !row.endSent) {
+          await listenDb.officialUploads.update(row.id, { endSent: true });
+          try {
+            await kugouRequest(ctx, "/user/listen/report", { ...params, event: "end", duration: Math.floor(row.ms), state: row.completed ? "完整播放" : "中途退出" });
+            await listenDb.officialUploads.update(row.id, { playbackAccepted: true }); await log("end", true);
+          } catch (e) { await log("end", false, undefined, e instanceof Error ? e.message : "结束上报失败"); }
+        }
+        if (duration < 1000) continue;
+        let baseline: number;
+        try {
+          const data = object((await kugouRequest(ctx, "/user/grade/info", { uuid, mid: params.mid })).data);
+          baseline = Number(data.d_sec);
+          if (data.d_sec == null || !Number.isSafeInteger(baseline) || baseline < 0) throw new Error("官方累计秒数无效");
+          await listenDb.officialUploads.update(row.id, { officialSeconds: baseline });
+          await log("query", true, baseline);
+        } catch (e) { await log("query", false, undefined, e instanceof Error ? e.message : "等级查询失败"); continue; }
+        // d_sec is the new local cumulative total, diff_sec the measured increment.
+        const target = baseline + duration / 1000;
         await fence();
-        const result = object((await kugouRequest(ctx, "/user/listen/report", { ...params, event: "end", duration, state: "分段播放", d_sec: Number(baseline), diff_sec: duration / 1000 })).data);
-        await listenDb.officialUploads.update(row.id, { playbackAccepted: result.playback_accepted === true, gradeSynced: result.grade_synced === true,
-          error: result.playback_accepted === true && result.grade_synced === true ? "" : "官方播放或时长仅部分接收，请检查 API 与授权；未重复补报" });
+        await listenDb.officialUploads.update(row.id, { consumed: row.consumed + duration, targetSeconds: target, gradeSynced: false });
+        try {
+          await kugouRequest(ctx, "/user/grade/info", { uuid, mid: params.mid, d_sec: target, diff_sec: duration / 1000 });
+          await listenDb.officialUploads.update(row.id, { gradeSynced: true });
+          await log("heartbeat", true, target);
+          const data = object((await kugouRequest(ctx, "/user/grade/info", { uuid, mid: params.mid })).data);
+          const seconds = Number(data.d_sec);
+          if (data.d_sec == null || !Number.isSafeInteger(seconds) || seconds < 0) throw new Error("官方累计秒数读回无效");
+          await listenDb.officialUploads.update(row.id, { officialSeconds: seconds, error: seconds > baseline ? "" : "时长请求已接收，官方累计秒数尚未增长，待后续查询确认" });
+          await log("readback", seconds > baseline, seconds);
+        } catch (e) { await log("heartbeat-or-readback", false, undefined, e instanceof Error ? e.message : "时长上报结果不明；不重复补报"); }
       } catch (e) {
         assertAccount(scope.accountId);
-        await listenDb.officialUploads.update(row.id, { error: e instanceof Error ? e.message : "官方上报失败" });
+        await log("prepare", false, undefined, e instanceof Error ? e.message : "官方上报失败");
       }
     }
   });

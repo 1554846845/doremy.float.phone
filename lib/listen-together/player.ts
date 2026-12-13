@@ -4,7 +4,7 @@ import { syncListenHistory, syncOfficialListening, syncListenCollections } from 
 import type { MusicTrack } from "../music-storage";
 import { notifyHeartbeatEvent } from "../heartbeat/events";
 import { scopeKey, type ListenScope } from "./core";
-import { assertAccount, claimLease, releaseLease, loadListenSettings, recordListenTick, listenDb, LISTEN_UPDATED } from "./storage";
+import { assertAccount, claimLease, releaseLease, loadListenSettings, recordListenTick, finishOfficialListening, listenDb, LISTEN_UPDATED } from "./storage";
 import { currentListenNote, getListenSnapshot, updateListenSnapshot, buildListenContext } from "./runtime";
 
 let playerOwner = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `player-${Math.random()}`;
@@ -96,11 +96,13 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
     const sync = () => { if (scope && valid()) void Promise.allSettled([syncListenHistory(scope), syncOfficialListening(scope), syncListenCollections(scope)]); };
     sync(); const syncTimer = setInterval(sync, 15000);
     window.addEventListener("online", sync);
+    let sampling: Promise<void> = Promise.resolve();
     const run = async () => {
       if (busy || disposed || !scope || !track?.kugou) return; busy = true;
       try {
         if (!valid()) { reset(); return; }
         const audio = audioRef.current; if (!audio) return;
+        const session = runId;
         const now = Date.now(); const position = audio.currentTime;
         const elapsed = now - last; const advanced = position - media; last = now; media = position;
         if (!audio.paused) {
@@ -112,7 +114,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
           activeTogether = cfg.together;
           // Count real media advancement only: no seek, stall, pause or long suspension credit.
           if (activeTogether && advanced > 0 && elapsed <= 10000 && advanced * 1000 <= elapsed + 1800 && !audio.seeking && audio.readyState >= 2) {
-            await recordListenTick({ scope, track, owner: tickOwner, tick: `${tickOwner}:${scopeKey(scope)}:${track.id}:${runId}:${++tick}`, session: runId, start: now - Math.min(elapsed, advanced * 1000), end: now, play: !counted, loop: false }); counted = true;
+            await recordListenTick({ scope, track, owner: tickOwner, tick: `${tickOwner}:${scopeKey(scope)}:${track.id}:${runId}:${++tick}`, session, position, start: now - Math.min(elapsed, advanced * 1000), end: now, play: !counted, loop: false }); if (!counted) void syncOfficialListening(scope).catch(() => undefined); counted = true;
           }
           const note = currentListenNote(scope, track.id);
           const section = note?.sections.find(s => s.kind !== "intro" && position >= s.at && position - s.at < 4 && advanced > 0 && advanced < 4);
@@ -131,15 +133,25 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
       } catch { if (!disposed && track?.kugou) { audioRef.current?.pause(); updateListenSnapshot(null); } }
       finally { busy = false; }
     };
-    const runId = crypto.randomUUID();
+    let runId = crypto.randomUUID();
+    const finish = (completed: boolean) => {
+      if (!scope || !valid()) return;
+      const session = runId;
+      void sampling.then(() => finishOfficialListening(scope, session, completed)).then(() => syncOfficialListening(scope)).catch(() => undefined);
+    };
+    const audio = audioRef.current;
+    const ended = () => { finish(true); runId = crypto.randomUUID(); counted = false; };
+    const paused = () => { if (scope && valid()) void syncOfficialListening(scope).catch(() => undefined); };
+    audio?.addEventListener("ended", ended);
+    audio?.addEventListener("pause", paused);
     const onVisibility = () => {
       // Without a lifetime Web Lock, a suspended tab cannot retain an expiring lease safely.
       if (document.hidden && !navigator.locks?.request && track?.kugou) { audioRef.current?.pause(); releaseListenPlayer(); updateListenSnapshot(null); }
     };
-    const timer = setInterval(() => { void run(); }, 1000);
+    const timer = setInterval(() => { sampling = run(); }, 1000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("active-account-changed", reset); window.addEventListener("storage", reset); window.addEventListener(LISTEN_UPDATED, refresh);
-    return () => { disposed = true; sync(); clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
+    return () => { disposed = true; finish(false); audio?.removeEventListener("ended", ended); audio?.removeEventListener("pause", paused); sync(); clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
   }, [audioRef, track, stop]);
 }
 
