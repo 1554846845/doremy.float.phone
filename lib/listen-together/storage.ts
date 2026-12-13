@@ -16,10 +16,12 @@ class ListenDatabase extends Dexie {
   markers!: Table<{ id: string; at: number }, string>;
   recommendations!: Table<{ id: string; tracks: MusicTrack[]; at: number }, string>;
   picks!: Table<{ id: string; track: MusicTrack; at: number }, string>;
+  remotePlaylists!: Table<{ id: string; lists: import("./kugou").KugouPlaylist[]; at: number }, string>;
   constructor() {
     // Intentionally separate from chat, game and long-term memory databases.
     super("AiPhoneListenTogetherDB");
     this.version(1).stores({ settings: "id", credentials: "id", notes: "id,scope", playlist: "id,scope", stats: "id,scope", leases: "id", markers: "id,at", recommendations: "id", picks: "id" });
+    this.version(2).stores({ remotePlaylists: "id" });
   }
 }
 export const listenDb = new ListenDatabase();

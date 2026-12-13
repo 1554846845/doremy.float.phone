@@ -72,6 +72,33 @@ await assert.rejects(api.kugouRequest(user, "/search"), /身份或 API/);
 storageSignal.set("ai_phone_active_account_signal", "other-phone");
 await assert.rejects(db.loadListenSettings(account), /其他窗口/); storageSignal.clear();
 
+// Real cloud-list field names, account-bound durable caches and audio fallback.
+assert.equal(api.toKugouTrack({ hash, name: "Artist - Title", mixsongid: 456, timelen: 176000 }, scope).kugou.audioId, "456");
+transport = async (_url, init) => Response.json({ status: 1, data: { info: [{ listid: 7, name: JSON.parse(init.body).cookie.includes("userid=11") ? "User list" : "Role list", count: 1, global_collection_id: "collection-7" }] } });
+await api.kugouPlaylists(scope, "user"); await api.kugouPlaylists(scope, "character");
+assert.equal((await api.cachedKugouPlaylists(scope, "user"))[0].name, "User list");
+assert.equal((await api.cachedKugouPlaylists(scope, "character"))[0].name, "Role list");
+assert.equal(await api.cachedKugouPlaylists(other, "character"), null);
+transport = async () => { throw new TypeError("offline"); };
+await assert.rejects(api.kugouPlaylists(scope, "user"));
+assert.equal((await api.cachedKugouPlaylists(scope, "user"))[0].name, "User list", "offline refresh preserves cache");
+await db.saveCredential(credential("user", "11"));
+assert.equal(await api.cachedKugouPlaylists(scope, "user"), null, "replaced login cannot reuse the old credential cache");
+const audioCalls = [];
+transport = async (url, init) => {
+  const body = JSON.parse(init.body); audioCalls.push({ url, body });
+  if (url.endsWith("/user/playlist")) return Response.json({ status: 1, data: { info: [{ listid: 7, count: 1, global_collection_id: "collection-7" }] } });
+  if (url.endsWith("/playlist/track/all/new")) return Response.json({ status: 0, error_code: 20001 }, { status: 502 });
+  if (url.endsWith("/playlist/track/all")) { assert.equal(body.id, "collection-7"); return Response.json({ status: 1, data: { songs: [{ hash, name: "Artist - Title", mixsongid: 456, timelen: 176000 }] } }); }
+  if (url.endsWith("/song/url/auth/merge")) return Response.json({ status: 1, data: { url: [] } });
+  if (url.endsWith("/song/url") && body.quality === "320") return Response.json({ status: 1, url: ["https://trial.test/x"], is_trial: 1 });
+  if (url.endsWith("/song/url")) return Response.json({ status: 1, url: [], backupUrl: ["http://cdn.test/full.mp3"] });
+  return Response.json({ status: 1, data: {} });
+};
+assert.equal((await api.kugouPlaylistTracks(scope, "user", "7"))[0].kugou.audioId, "456");
+assert.equal((await api.resolveKugouAudio(scope, track)).url, "https://cdn.test/full.mp3");
+assert.ok(audioCalls.every(c => c.body.cookie.includes("userid=11")), "fallback never borrows character credentials");
+
 // Atomic IDB leases: separate callers cannot both become owner; fencing rejects old stats writes.
 const claims = await Promise.all([db.claimLease("test-lock", "one", 10000), db.claimLease("test-lock", "two", 10000)]);
 assert.equal(claims.filter(Boolean).length, 1);
@@ -163,9 +190,22 @@ const playerModule = (extra = {}, storage = db, effects = []) => load("lib/liste
 }, { navigator, ...extra });
 const firstPlayer = playerModule(); const secondPlayer = playerModule();
 await firstPlayer.claimListenPlayer(scope);
+const abortedClaim = new AbortController(); abortedClaim.abort();
+await assert.rejects(firstPlayer.claimListenPlayer(scope, abortedClaim.signal), /取消/);
+assert.ok(locks.has(`ai-phone-listen-player:${account}`), "cancelled replacement must not release a playing owner's lock");
 await db.listenDb.leases.update(`player:${account}`, { until: 0 });
 await assert.rejects(secondPlayer.claimListenPlayer(scope), /另一窗口/);
 firstPlayer.releaseListenPlayer(); await new Promise(resolve => setTimeout(resolve, 15));
+await secondPlayer.claimListenPlayer(scope); secondPlayer.releaseListenPlayer(); await new Promise(resolve => setTimeout(resolve, 15));
+
+let finishClaim; let enteredClaim;
+const entered = new Promise(resolve => { enteredClaim = resolve; });
+const blocked = new Promise(resolve => { finishClaim = resolve; });
+const stoppingPlayer = playerModule({}, { ...db, claimLease: async (...args) => { enteredClaim(); await blocked; return db.claimLease(...args); } });
+const inFlightClaim = stoppingPlayer.claimListenPlayer(scope);
+await entered; stoppingPlayer.releaseListenPlayer(); finishClaim();
+await assert.rejects(inFlightClaim, /取消/);
+await new Promise(resolve => setTimeout(resolve, 15));
 await secondPlayer.claimListenPlayer(scope); secondPlayer.releaseListenPlayer(); await new Promise(resolve => setTimeout(resolve, 15));
 const cancelled = new AbortController(); cancelled.abort();
 await assert.rejects(firstPlayer.claimListenPlayer(scope, cancelled.signal), /取消/);

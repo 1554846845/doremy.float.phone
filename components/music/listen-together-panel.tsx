@@ -11,7 +11,7 @@ import { useMusicPlayer } from "@/lib/music-context";
 import { getInternalCapability, loadInternalCapabilities, saveInternalCapabilities } from "@/lib/internal-capability-storage";
 import { LISTEN_CAPABILITY_ID } from "@/lib/listen-together/definitions";
 import { DEFAULT_LISTEN_SETTINGS, assertAccount, credentialKey, listenDb, loadListenSettings, saveListenSettings, saveCredential, listNotes, listCharacterMusic, loadListenStats, listenChanged, type KugouSettings } from "@/lib/listen-together/storage";
-import { searchKugou, recommendKugou, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
+import { searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugouPlaylistTracks, kugouContext, kugouRequest, object, type KugouContext, type KugouPlaylist } from "@/lib/listen-together/kugou";
 import { parseListenLyrics, lyricWindow, localListenDay, type ListenScope, type KugouTrack } from "@/lib/listen-together/core";
 import { saveCharacterMusic } from "@/lib/listen-together/tools";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
@@ -25,7 +25,8 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
   const [cfg, setCfg] = useState<KugouSettings>(DEFAULT_LISTEN_SETTINGS);
   const [ready, setReady] = useState(false); const [settings, setSettings] = useState(settingsOnly);
   const [view, setView] = useState<View>("user"); const [query, setQuery] = useState("");
-  const [tracks, setTracks] = useState<KugouTrack[]>([]); const [playlists, setPlaylists] = useState<KugouPlaylist[]>([]);
+  const [tracks, setTracks] = useState<KugouTrack[]>([]);
+  const [playlistResult, setPlaylistResult] = useState<{ key: string; rows: KugouPlaylist[] } | null>(null);
   const [status, setStatus] = useState(""); const [busy, setBusy] = useState(false);
   const [remark, setRemark] = useState(""); const [playlistName, setPlaylistName] = useState("一起听收藏");
   const [qr, setQr] = useState<{ context: KugouContext; key: string; image: string; owner: "user" | "character" } | null>(null);
@@ -42,8 +43,34 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     } catch { return null; }
   }, [account, cfg.characterId, cfg.baseUrl]);
   const data = rawData && "account" in rawData && rawData.account === loadActiveAccountId() && rawData.account === account && rawData.characterId === cfg.characterId && rawData.baseUrl === cfg.baseUrl ? rawData : undefined;
+  const playlistIdentity = data?.credentials.map(c => `${c.owner}:${c.userid}:${c.revision}`).sort().join("|") || "";
+  const playlistKey = JSON.stringify([account, cfg.baseUrl, cfg.characterId, view, playlistIdentity]);
+  const playlists = playlistResult?.key === playlistKey ? playlistResult.rows : [];
+  const setPlaylists = useCallback((rows: KugouPlaylist[]) => setPlaylistResult({ key: playlistKey, rows }), [playlistKey]);
   useEffect(() => {
-    let alive = true; setReady(false); setCfg(DEFAULT_LISTEN_SETTINGS); setTracks([]); setPlaylists([]); setQr(null);
+    if (!ready || settings || settingsOnly || (view !== "user" && view !== "character")) return;
+    let alive = true; let refreshing = false;
+    const abort = new AbortController(); const owner = view;
+    const valid = () => alive && !abort.signal.aborted && loadActiveAccountId() === account;
+    const refresh = async (initial = false) => {
+      if (refreshing) return; refreshing = true;
+      try {
+        if (initial) {
+          const cached = await cachedKugouPlaylists({ accountId: account, characterId: cfg.characterId }, owner);
+          if (valid()) setPlaylists(cached || []);
+        }
+        const lists = await kugouPlaylists({ accountId: account, characterId: cfg.characterId }, owner, abort.signal);
+        if (valid()) setPlaylists(lists);
+      } catch { /* Keep cached lists; foreground actions report actionable errors. */ }
+      finally { refreshing = false; }
+    };
+    setPlaylists([]); void refresh(true);
+    const onFocus = () => { if (!document.hidden) void refresh(); };
+    window.addEventListener("focus", onFocus); document.addEventListener("visibilitychange", onFocus);
+    return () => { alive = false; abort.abort(); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+  }, [account, cfg.characterId, cfg.baseUrl, ready, settings, settingsOnly, view, playlistIdentity, setPlaylists]);
+  useEffect(() => {
+    let alive = true; setReady(false); setCfg(DEFAULT_LISTEN_SETTINGS); setTracks([]); setPlaylistResult(null); setQr(null);
     if (account) void loadListenSettings(account).then(value => { if (alive) { setCfg(value); setReady(true); } }).catch(() => { if (alive) setStatus("音乐存储不可用，请检查浏览器存储权限"); });
     const changed = () => { ++task.current; controller.current?.abort(); setQr(null); setStatus(""); setAccount(loadActiveAccountId()); };
     window.addEventListener("active-account-changed", changed);

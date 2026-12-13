@@ -44,11 +44,10 @@ export async function kugouRequest(ctx: KugouContext, path: string, params: Data
     const response = await fetch(`${ctx.baseUrl}${path}`, { method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
       headers: { "Content-Type": "application/json" }, signal: controller.signal,
       body: JSON.stringify({ ...params, timestamp: Date.now(), cookie: ctx.loginCookie || ctx.credential?.cookie || "userid=0; token=;" }) });
-    if (!response.ok) throw new Error(`酷狗接口暂不可用（${response.status}）`);
     const raw = object(await response.json()); const body = Object.keys(object(raw.body)).length ? object(raw.body) : raw;
     await assertKugouContext(ctx);
     await ctx.fence?.();
-    if ((body.error_code !== undefined && Number(body.error_code) !== 0) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error("酷狗接口拒绝请求，请检查登录状态或接口版本");
+    if (!response.ok || (body.error_code !== undefined && Number(body.error_code) !== 0) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error(`酷狗请求失败（${path} · ${str(body.error_code || body.errcode || response.status)}），请检查账号授权或服务状态`);
     return body;
   } catch (e) {
     if (controller.signal.aborted) throw new Error("音乐请求已取消或超时");
@@ -59,7 +58,7 @@ export async function kugouRequest(ctx: KugouContext, path: string, params: Data
 export function findRows(value: unknown): Data[] {
   if (Array.isArray(value)) return value.map(object);
   const o = object(value);
-  for (const key of ["lists", "info", "songs", "song_list", "list", "data", "candidates"]) {
+  for (const key of ["lists", "info", "songs", "song_list", "files", "file_list", "list", "data", "candidates"]) {
     if (Array.isArray(o[key])) return (o[key] as unknown[]).map(object);
     const nested = object(o[key]);
     if (Object.keys(nested).length) { const rows = findRows(nested); if (rows.length) return rows; }
@@ -67,7 +66,8 @@ export function findRows(value: unknown): Data[] {
   return [];
 }
 export function toKugouTrack(row: Data, scope?: ListenScope): KugouTrack | null {
-  const audio = object(row.audio_info); const base = object(row.base); const album = object(row.album_info || row.album);
+  row = { ...row, ...object(row.fileinfo), ...object(row.file_info) };
+  const audio = object(row.audio_info); const base = object(row.base); const album = object(row.album_info || row.albuminfo || row.album);
   const hash = str(row.hash || row.FileHash || audio.hash || base.hash).toUpperCase();
   if (!/^[A-F0-9]{32}$/.test(hash)) return null;
   const filename = clean(row.filename || row.FileName || row.name || base.name);
@@ -75,9 +75,9 @@ export function toKugouTrack(row: Data, scope?: ListenScope): KugouTrack | null 
   const duration = Number(row.duration || row.Duration || row.timelen || audio.duration || 0);
   return { id: `kugou_${hash}`, title: clean(row.songname || row.SongName || row.song_name || base.songname) || split.slice(1).join(" - ") || filename || "未知歌曲",
     artist: clean(row.singername || row.SingerName || row.author_name || base.author_name) || (split.length > 1 ? split[0] : "未知歌手"),
-    album: clean(row.album_name || album.album_name), duration: duration > 10000 ? duration / 1000 : duration,
+    album: clean(row.album_name || row.AlbumName || album.album_name || album.name), duration: duration > 10000 ? duration / 1000 : duration,
     coverUrl: str(row.img || row.Image || row.cover || album.sizable_cover).replace("{size}", "400") || undefined,
-    liked: false, addedAt: new Date().toISOString(), listenScope: scope, kugou: { hash, albumId: str(row.album_id || row.AlbumID || album.album_id), audioId: str(row.album_audio_id || row.MixSongID || audio.album_audio_id) } };
+    liked: false, addedAt: new Date().toISOString(), listenScope: scope, kugou: { hash, albumId: str(row.album_id || row.AlbumID || album.album_id), audioId: str(row.album_audio_id || row.MixSongID || row.mixsongid || row.add_mixsongid || audio.album_audio_id) } };
 }
 export async function searchKugou(scope: ListenScope, query: string, signal?: AbortSignal): Promise<KugouTrack[]> {
   if (!query.trim()) return [];
@@ -98,7 +98,17 @@ export async function kugouPlaylists(scope: ListenScope, owner: "user" | "charac
     for (const r of rows) { const id = str(r.listid || r.list_id); if (id && !all.some(p => p.id === id)) all.push({ id, globalId: str(r.global_collection_id), name: clean(r.name || r.listname), count: Number(r.count || r.song_count || 0), createUser: str(r.list_create_userid || r.create_userid), favorite: Number(r.listid) === 1 || /我喜欢|红心/.test(str(r.name)) }); }
     if (rows.length < 100) break;
   }
+  await assertKugouContext(ctx);
+  if (signal?.aborted) throw new Error("音乐请求已取消");
+  await listenDb.remotePlaylists.put({ id: playlistCacheKey(ctx), lists: all, at: Date.now() }).catch(() => undefined);
   return all;
+}
+const playlistCacheKey = (ctx: KugouContext) => JSON.stringify([ctx.accountId, ctx.owner, ctx.baseUrl, ctx.credential!.userid, ctx.revision]);
+export async function cachedKugouPlaylists(scope: ListenScope, owner: "user" | "character"): Promise<KugouPlaylist[] | null> {
+  const ctx = await kugouContext(scope, owner);
+  const row = await listenDb.remotePlaylists.get(playlistCacheKey(ctx));
+  await assertKugouContext(ctx);
+  return row?.lists ?? null;
 }
 export async function kugouPlaylistTracks(scope: ListenScope, owner: "user" | "character", playlistId: string, signal?: AbortSignal): Promise<KugouTrack[]> {
   // Never accept arbitrary cross-account list IDs from tool arguments.
@@ -106,14 +116,22 @@ export async function kugouPlaylistTracks(scope: ListenScope, owner: "user" | "c
   if (!playlist) throw new Error("歌单不属于当前酷狗账号");
   const ctx = await kugouContext(scope, owner); const all: KugouTrack[] = [];
   for (let page = 1; page <= 50; page++) {
-    const rows = findRows(await kugouRequest(ctx, "/playlist/track/all/new", { listid: playlist.id, page, pagesize: 100 }, signal));
+    let rows: Data[];
+    try {
+      rows = findRows(await kugouRequest(ctx, "/playlist/track/all/new", { listid: playlist.id, page, pagesize: 100 }, signal));
+      if (!rows.length && playlist.count > all.length && playlist.globalId) throw new Error("尝试云歌单兼容接口");
+    } catch (error) {
+      if (signal?.aborted || !playlist.globalId) throw error;
+      rows = findRows(await kugouRequest(ctx, "/playlist/track/all", { id: playlist.globalId, page, pagesize: 100 }, signal));
+    }
     const next = rows.map(r => toKugouTrack(r, scope)).filter((t): t is KugouTrack => !!t);
+    if (rows.length && !next.length) throw new Error("歌单歌曲格式暂不兼容，请更新酷狗 API");
     for (const t of next) if (!all.some(p => p.id === t.id)) all.push(t);
     if (rows.length < 100 || all.length >= playlist.count && playlist.count > 0) break;
   }
   return all;
 }
-export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, signal?: AbortSignal): Promise<{ url: string; track: KugouTrack }> {
+export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, signal?: AbortSignal): Promise<{ url: string; urls: string[]; track: KugouTrack }> {
   let ctx = await kugouContext(scope, "user");
   if (!/dfid=([^;]+)/.test(ctx.credential!.cookie)) {
     await withListenLock(`device:${ctx.credential!.id}`, async () => {
@@ -126,12 +144,23 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
     ctx = await kugouContext(scope, "user");
   }
   const params = { hash: track.kugou.hash, album_id: track.kugou.albumId || "", album_audio_id: track.kugou.audioId || "", quality: "320", free_part: 0 };
-  let body: Data;
-  try { body = await kugouRequest(ctx, "/song/url/auth/merge", params, signal); }
-  catch { body = await kugouRequest(ctx, "/song/url", params, signal); }
-  const d = Object.keys(object(body.data)).length ? object(body.data) : body;
-  const url = str(Array.isArray(d.url) ? d.url[0] : d.url || d.play_url);
-  if (!/^https?:\/\//.test(url) || Number(d.is_free_part) === 1 || Number(d.is_trial) === 1) throw new Error("没有完整音频直链，请确认主号 VIP、歌曲版权或设备验证状态");
+  let url = ""; let urls: string[] = []; let lastError = "";
+  // All fallbacks retain the user's identity and the exact song hash. Never use
+  // the character's credentials or silently substitute another recording.
+  for (const [path, quality] of [["/song/url/auth/merge", "320"], ["/song/url", "320"], ["/song/url", "128"]]) {
+    if (signal?.aborted) throw new Error("点歌已取消");
+    try {
+      const body = await kugouRequest(ctx, path, { ...params, quality }, signal);
+      const d = Object.keys(object(body.data)).length ? object(body.data) : body;
+      if (Number(d.is_free_part) === 1 || Number(d.is_trial) === 1 || Number(d.status) === 2) throw new Error(Number(d.errcode) === 20028 ? "酷狗要求设备安全验证，请在官方 App 验证主号后重试" : "音源仅提供试听或需要额外授权");
+      const sources = [d.url, d.backup_url, d.backupUrl, d.play_url].flatMap(v => Array.isArray(v) ? v : [v]);
+      urls = [...new Set(sources.map(str).filter(v => /^https?:\/\//.test(v)).map(v => v.replace(/^http:\/\//, "https://")))];
+      url = urls[0] || "";
+      if (url) break;
+      throw new Error("接口未返回完整播放地址");
+    } catch (error) { await assertKugouContext(ctx); lastError = error instanceof Error ? error.message : "音源不可用"; }
+  }
+  if (!url) throw new Error(`没有完整音频直链：${lastError}；请确认主号 VIP、版权和设备验证状态`);
   let lyrics = track.lyrics || "";
   if (!lyrics) try {
     const candidates = findRows(await kugouRequest(ctx, "/search/lyric", { hash: track.kugou.hash }, signal));
@@ -139,7 +168,7 @@ export async function resolveKugouAudio(scope: ListenScope, track: KugouTrack, s
     if (candidate) { const result = await kugouRequest(ctx, "/lyric", { id: candidate.id, accesskey: candidate.accesskey, fmt: "lrc", decode: true }, signal); lyrics = str(result.decodeContent || object(result.data).decodeContent); }
   } catch { /* Playback remains usable without lyrics. */ }
   await assertKugouContext(ctx);
-  return { url, track: { ...track, lyrics } };
+  return { url, urls, track: { ...track, lyrics } };
 }
 export async function addCharacterKugouSong(scope: ListenScope, track: KugouTrack, playlistName: string, favorite: boolean, fence?: () => Promise<void>): Promise<void> {
   const ctx = await kugouContext(scope, "character");

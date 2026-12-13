@@ -104,6 +104,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const pendingAnalysis = useRef<{ track: KugouTrack; url: string; generation: number } | null>(null);
     const loadGeneration = useRef(0);
     const loadAbort = useRef<AbortController | null>(null);
+    const loadFailure = useRef("");
+    const kugouBackups = useRef<{ generation: number; urls: string[]; track: KugouTrack } | null>(null);
 
     const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
     const [isPlaying, setIsPlaying] = useState(false);
@@ -151,7 +153,15 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             }).catch(() => undefined);
         });
         audio.addEventListener("error", () => {
+            const backup = kugouBackups.current;
+            if (backup && backup.generation === loadGeneration.current && backup.urls.length) {
+                const url = backup.urls.shift()!;
+                pendingAnalysis.current = { track: backup.track, url, generation: backup.generation };
+                audio.src = url; void audio.play().catch(() => undefined);
+                return;
+            }
             setIsPlaying(false); audio.pause();
+            if (backup?.generation === loadGeneration.current) releaseListenPlayer();
             if (audio.src) window.dispatchEvent(new CustomEvent("music-playback-error", { detail: "音频无法解码或直链已失效，请重新选歌" }));
         });
         audio.addEventListener("ended", () => {
@@ -220,6 +230,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         const generation = ++loadGeneration.current;
         loadAbort.current?.abort();
         const controller = new AbortController(); loadAbort.current = controller;
+        loadFailure.current = "";
+        kugouBackups.current = null;
         const audio = audioRef.current;
         if (!audio) return false;
         const current = () => generation === loadGeneration.current && !controller.signal.aborted;
@@ -236,6 +248,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
                 if (!current()) return false;
                 assertAccount(scope.accountId);
                 source = resolved.url; online = source; track = resolved.track;
+                kugouBackups.current = { generation, urls: resolved.urls.slice(1), track: resolved.track };
             } else if (track.id.startsWith("netease_")) {
                 const nid = parseInt(track.id.replace("netease_", ""), 10);
                 const info = await getNeteasePlayInfo(nid);
@@ -250,6 +263,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             }
             if (!current() || !source) return false;
             cleanupBlobUrl(); audio.pause();
+            if (!track.kugou) releaseListenPlayer();
             if (source.startsWith("blob:")) blobUrlRef.current = source;
             pendingAnalysis.current = online ? { track: track as KugouTrack, url: online, generation } : null;
             audio.src = source;
@@ -261,7 +275,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
             try { await audio.play(); } catch { /* Browser gesture required; resume remains available. */ }
             return current();
         } catch (error) {
-            if (current()) window.dispatchEvent(new CustomEvent("music-playback-error", { detail: error instanceof Error ? error.message : "音乐加载失败" }));
+            if (current()) {
+                loadFailure.current = error instanceof Error ? error.message : "音乐加载失败";
+                window.dispatchEvent(new CustomEvent("music-playback-error", { detail: loadFailure.current }));
+            }
             return false;
         }
     }, [cleanupBlobUrl]);
@@ -408,7 +425,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
 
         const ok = await loadAndPlay(track);
-        return { ok, message: ok ? `已载入《${track.title}》，播放以播放器状态为准` : "歌曲未能载入，请检查账号、音源或播放互斥锁", track: ok ? track : undefined };
+        return { ok, message: ok ? `已载入《${track.title}》，播放以播放器状态为准` : loadFailure.current || "点歌已取消或播放器尚未就绪", track: ok ? track : undefined };
     }, [loadAndPlay]);
 
     const playByQuery = useCallback(async (query: string, artist?: string): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {

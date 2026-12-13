@@ -11,6 +11,8 @@ let ownedAccount = "";
 let webAccount = "";
 let releaseWebLock: (() => void) | null = null;
 let acquiring: Promise<void> | null = null;
+let claimQueue: Promise<void> = Promise.resolve();
+let playerEpoch = 0;
 async function claimWebLock(account: string): Promise<void> {
   if (typeof navigator === "undefined" || !navigator.locks?.request) return;
   if (webAccount === account && releaseWebLock) return;
@@ -26,24 +28,43 @@ async function claimWebLock(account: string): Promise<void> {
   try { await pending; } finally { if (acquiring === pending) acquiring = null; }
 }
 export function releaseListenPlayer(): void {
+  ++playerEpoch;
   const account = ownedAccount; const owner = playerOwner;
   ownedAccount = ""; webAccount = ""; releaseWebLock?.(); releaseWebLock = null;
   playerOwner = crypto.randomUUID();
   if (account) void releaseLease(`player:${account}`, owner).catch(() => undefined);
 }
 export async function claimListenPlayer(scope: ListenScope, signal?: AbortSignal): Promise<void> {
+  const pending = claimQueue.then(() => claimPlayer(scope, signal));
+  claimQueue = pending.catch(() => undefined);
+  return pending;
+}
+async function claimPlayer(scope: ListenScope, signal?: AbortSignal): Promise<void> {
+  const epoch = playerEpoch;
+  const owner = playerOwner;
+  const cancelled = () => signal?.aborted || epoch !== playerEpoch;
+  if (cancelled()) throw new Error("点歌已取消");
   assertAccount(scope.accountId);
   const cfg = await loadListenSettings(scope.accountId);
   if (cfg.characterId !== scope.characterId) throw new Error("一起听的角色已切换");
+  if (cancelled()) throw new Error("点歌已取消");
+  const alreadyOwned = ownedAccount === scope.accountId;
   await claimWebLock(scope.accountId);
   try {
     assertAccount(scope.accountId);
-    if (signal?.aborted) throw new Error("点歌已取消");
-    if (!await claimLease(`player:${scope.accountId}`, playerOwner, 12000)) throw new Error("另一窗口正在播放音乐，请先在那里暂停或关闭播放器");
+    if (cancelled()) throw new Error("点歌已取消");
+    if (!await claimLease(`player:${scope.accountId}`, owner, 12000)) throw new Error("另一窗口正在播放音乐，请先在那里暂停或关闭播放器");
+    if (cancelled()) throw new Error("点歌已取消");
     ownedAccount = scope.accountId;
     assertAccount(scope.accountId);
-    if (signal?.aborted) throw new Error("点歌已取消");
-  } catch (error) { releaseListenPlayer(); throw error; }
+    if (cancelled()) throw new Error("点歌已取消");
+  } catch (error) {
+    if (!alreadyOwned || epoch !== playerEpoch) {
+      await releaseLease(`player:${scope.accountId}`, owner);
+      releaseListenPlayer();
+    }
+    throw error;
+  }
 }
 export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, track: MusicTrack | null, playing: boolean, seconds: number, duration: number, stop: () => void): void {
   useEffect(() => {
