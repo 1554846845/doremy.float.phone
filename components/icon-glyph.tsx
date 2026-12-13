@@ -61,6 +61,7 @@ const MDI_PATHS: Record<IconId, string> = {
   callstats: mdiPhone,
   heartcraft: mdiHeart,
   focuscompanion: mdiTimerOutline,
+  study: mdiBookOpenPageVariant,
   wallet: mdiWallet,
   anonymous_qa: mdiCommentQuestionOutline,
   chat: mdiMessageProcessing,

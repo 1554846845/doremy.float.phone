@@ -1,4 +1,6 @@
 "use client";
+import dynamic from "next/dynamic";
+const StudyPlanBoard = dynamic(() => import("@/components/study-plan-board").then(m => m.StudyPlanBoard), { ssr: false });
 
 import { Component, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
 
@@ -560,6 +562,26 @@ function migrateFocusCompanionIcon(
     kvSet(FOCUS_COMPANION_ICON_MIGRATION_KEY, "1");
   }
   return next;
+}
+
+const STUDY_ICON_MIGRATION_KEY = "ai_phone_study_desktop_icon_v1";
+/** Add the independent study app without occupying a widget or moving an existing icon. */
+function migrateStudyIcon(layout: DesktopLayout, widgets: WidgetInstance[], dock: DesktopIconId[], folders: DesktopFolderMap): DesktopLayout {
+  if (kvGet(STUDY_ICON_MIGRATION_KEY) === "1") return layout;
+  const pages = getDesktopPageKeysForState(layout, widgets);
+  if (pages.some(page => layout[page]?.some(icon => icon.id === "study")) || dock.includes("study") || Object.values(folders).some(folder => folder.icons.includes("study"))) {
+    kvSet(STUDY_ICON_MIGRATION_KEY, "1"); return layout;
+  }
+  const next = cloneDesktopLayout(layout, widgets);
+  const candidates = [...new Set(["page1" as DesktopPageKey, ...pages, getDesktopPageKey(pages.length + 1)])];
+  for (const page of candidates) {
+    ensureDesktopPage(next, page);
+    const occupied = buildWidgetOccupancy(widgets.filter(widget => widget.page === getDesktopPageNumber(page)));
+    const used = new Set(next[page].map(icon => `${icon.row},${icon.col}`));
+    const free = findNearestFreeCell(5, 1, occupied, used);
+    if (free) { next[page].push({ id: "study", ...free }); kvSet(STUDY_ICON_MIGRATION_KEY, "1"); return next; }
+  }
+  return layout;
 }
 
 const MEMO_ICON_MIGRATION_KEY = "ai_phone_memo_archive_icon_v1";
@@ -1825,10 +1847,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const withMemo = migrateMemoArchiveIcon(withFocus, hydratedWidgets, hydratedDock, sane.folders);
           const withTheater = migrateTheaterIcon(withMemo, hydratedWidgets, hydratedDock, sane.folders);
           setFolders(sane.folders);
-          setLayout(withTheater);
+          const withStudy = migrateStudyIcon(withTheater, hydratedWidgets, hydratedDock, sane.folders);
+          setLayout(withStudy);
           if (sane.changed) writeDesktopFolders(sane.folders);
-          if (sane.changed || withFocus !== withHeartcraft || withMemo !== withFocus || withTheater !== withMemo || kvGet(NEW_LIFESTYLE_APPS_PAGE_MIGRATION_KEY) === "1") {
-            kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(withTheater));
+          if (withStudy !== withTheater || sane.changed || withFocus !== withHeartcraft || withMemo !== withFocus || withTheater !== withMemo || kvGet(NEW_LIFESTYLE_APPS_PAGE_MIGRATION_KEY) === "1") {
+            kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(withStudy));
           }
           setDesktopReady(true);
           return;
@@ -1840,10 +1863,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
           const parsed = JSON.parse(rawV1) as Record<string, unknown>;
           const w1 = hydratedWidgets.filter(w => w.page === 1);
           const w2 = hydratedWidgets.filter(w => w.page === 2);
-          setLayout({
+          setLayout(migrateStudyIcon({
             page1: migratePageV1(parsed.page1, PAGE_1_DEFAULT, w1).filter(ic => !dockIds.has(ic.id)),
             page2: migratePageV1(parsed.page2, PAGE_2_DEFAULT, w2).filter(ic => !dockIds.has(ic.id)),
-          } as DesktopLayout);
+          } as DesktopLayout, hydratedWidgets, hydratedDock, hydratedFolders));
           kvRemove(ICON_LAYOUT_STORAGE_KEY_V1);
           setDesktopReady(true);
           return;
@@ -4678,6 +4701,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
           />
         </CustomAppForegroundBoundary>
       );
+    }
+
+    if (activeApp === "study") {
+      return <StudyPlanBoard onClose={() => setActiveApp(null)} onOpenChat={openChatSessionFromNotice} />;
     }
 
     if (activeApp === "wallet") {

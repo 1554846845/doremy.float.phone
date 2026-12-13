@@ -10,7 +10,7 @@ class Clock extends Date { constructor(...args) { super(...(args.length ? args :
 const local = new Map(); const remote = new Map();
 let configured = false, fail = false, beforeUpload;
 const mocks = {
-  "./kv-db": { kvGet: k => local.get(k) || null, kvSetAsync: async (k, v) => local.set(k, v), registerDynamicPrefix() {} },
+  "./kv-db": { kvGet: k => local.get(k) || null, kvSetAsync: async (k, v) => local.set(k, v), kvRemove: k => local.delete(k), registerDynamicPrefix() {} },
   "./account-client": { loadActiveAccountId: () => account },
   "./cloud-backup/config": { loadCloudBackupConfig: () => ({}), isCloudBackupConfigured: () => configured },
   "./cloud-backup/storage-client": {
@@ -63,3 +63,75 @@ await study.syncStudyPlan();
 fail = true; const before = JSON.stringify(study.studySnapshot());
 await assert.rejects(study.syncStudyPlan()); assert.equal(JSON.stringify(study.studySnapshot()), before);
 console.log("Study plan: CRUD, split, dates, midnight, progress, comments, isolation, offline persistence, cloud restore/tombstones and concurrent edits passed.");
+
+// Read-only migration retains legacy IDs, timestamps, notes and check-in history.
+account = "legacy";
+const legacy = { id: "old-task", kind: "task", title: "旧计划", date: "2026-12-01", category: "英语备考", cadence: "daily", target: 2, unit: "题", pinned: false, completed: ["2026-12-14"], note: "原来的角色鼓励", updatedAt: clock - 1000 };
+local.set(study.STUDY_PREFIX + account, JSON.stringify({ rows: [legacy] }));
+const rawLegacy = local.get(study.STUDY_PREFIX + account);
+const migrated = study.studySnapshot().tasks[0];
+assert.equal(migrated.id, "old-task"); assert.equal(migrated.note, legacy.note); assert.equal(migrated.currentProgress, 2);
+assert.equal(migrated.updatedAt, legacy.updatedAt); assert.equal(migrated.subtasks.length, 0);
+assert.equal(local.get(study.STUDY_PREFIX + account), rawLegacy, "reading old data must not rewrite or discard it");
+account = "upgrade";
+const [exam] = await study.manageStudyTask({ kind: "exam", title: "蓝桥杯 Python", date: "2027-04-10", description: "动态规划与搜索", color: "#8ed3bf", pinned: true, note: "一起稳稳准备" }, "小星");
+assert.equal(exam.note, "一起稳稳准备", "create must retain the role's note");
+await study.manageStudyTask({ action: "update", id: exam.id, title: "蓝桥杯省赛", description: "再看一遍真题" });
+assert.equal(study.studySnapshot().exams[0].description, "再看一遍真题");
+await study.manageStudyTask({ action: "pin", id: exam.id, pinned: false });
+assert.equal(study.studySnapshot().exams[0].pinned, false);
+const [weekly] = await study.manageStudyTask({ title: "复习数理基础", category: "考研数学", color: "#c6a3e8", description: "第3章 例题1～2", cadence: "weekly", weekdays: [1,3], target: 2, unit: "题", expectedMinutes: 35, note: "今天先做一道就好", subtasks: [{title:"读题",completed:true},{title:"独立计算"}] }, "小星");
+await study.manageStudyTask({ action: "progress", id: weekly.id, progress: 1 });
+let rich = study.studySnapshot();
+assert.equal(rich.today.length, 1); assert.equal(rich.progressRate, 50); assert.equal(rich.tasks[0].currentProgress, 1);
+assert.equal(rich.tasks[0].description, "第3章 例题1～2"); assert.equal(rich.tasks[0].subtasks[0].done, true);
+assert.equal(rich.customCategories[0].name, "考研数学"); assert.equal(rich.tasks[0].note, "今天先做一道就好");
+await study.manageStudyTask({ action: "subtask", id: weekly.id, subtaskId: weekly.subtasks[1].id, completed: true });
+await study.manageStudyTask({ action: "update", id: weekly.id, subtasks: [{id:weekly.subtasks[0].id,title:"仔细读题"},{id:weekly.subtasks[1].id,title:"独立计算"}], note: "做得很棒" });
+assert.ok(study.studySnapshot().tasks[0].subtasks.every(s => s.done));
+await assert.rejects(study.manageStudyTask({ action: "progress", id: weekly.id, progress: 3 }));
+await assert.rejects(study.manageStudyTask({ title:"无周期", cadence:"weekly", weekdays:[] }));
+await assert.rejects(study.manageStudyTask({ action:"update", id:weekly.id, color:"invalid" }));
+const focusCompiled = ts.transpileModule(readFileSync(new URL("../lib/study-focus.ts", import.meta.url), "utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const focusModule = {exports:{}};
+vm.runInNewContext(focusCompiled, {module:focusModule,exports:focusModule.exports,require:name=>name === "./study-plan" ? study : mocks[name],Date:Clock,crypto:{randomUUID}});
+const focusApi = focusModule.exports;
+const focus = await focusApi.startStudyFocus(study.studySnapshot().tasks[0]);
+clock += 600000;
+assert.equal(focusApi.loadStudyFocus().id, focus.id, "running focus persists across application reopen");
+assert.equal(await focusApi.finishStudyFocus(focus), 10);
+assert.equal(study.studySnapshot().weekFocusMinutes, 10); assert.equal(focusApi.loadStudyFocus(), null);
+await assert.rejects(focusApi.finishStudyFocus(focus));
+await study.manageStudyTask({ action: "focus", id: weekly.id, minutes: 10, focusId: focus.id });
+assert.equal(study.studySnapshot().weekFocusMinutes, 10, "repeated focus commits must not double count");
+clock += 86400000; // Tuesday, not in the weekly rule.
+assert.equal(study.studySnapshot().today.length, 0);
+clock += 86400000; // Wednesday starts a clean recurring period.
+assert.equal(study.studySnapshot().today.length, 1); assert.equal(study.studySnapshot().tasks[0].currentProgress, 0);
+assert.ok(study.studySnapshot().tasks[0].subtasks.every(s => !s.done));
+const shared = study.formatStudyShare();
+assert.ok(!shared.includes("请温和陪伴我")); assert.ok(shared.includes("0/2 题"));
+await study.manageStudyTask({ action: "delete", id: exam.id }); assert.equal(study.studySnapshot().exams.length, 0);
+console.log("Study upgrade: legacy preservation, exams, role notes, custom colors/categories, weekly quantity/substeps, focus persistence/idempotence and natural sharing passed.");
+
+// Exercise the real role-tool dispatcher rather than just the storage API.
+const toolCompiled = ts.transpileModule(readFileSync(new URL("../lib/study-tools.ts", import.meta.url), "utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const toolModule = {exports:{}};
+const toolMocks = {"./study-plan":study,"./account-client":mocks["./account-client"],"./chat-storage":{loadChatSessions:()=>[{id:"private-a",characterId:"role-a"},{id:"group",isGroup:true,characterId:"role-a"}],resolveSessionCharacterId:s=>s.characterId},"./character-storage":{loadCharacters:()=>[{id:"role-a",name:"小星"}]}};
+vm.runInNewContext(toolCompiled,{module:toolModule,exports:toolModule.exports,require:name=>toolMocks[name]});
+const tools = toolModule.exports;
+const ctx = {appId:"chat",characterId:"role-a",sessionId:"private-a"};
+const toolCreate = await tools.executeStudyTool({name:"manage_study_task",args:{action:"create",kind:"exam",title:"角色新建考试",date:study.studyDay(),description:"复习第三章",note:"安心学一点点",color:"#e5b789",pinned:true}},ctx);
+assert.equal(toolCreate.success,true);
+const createdExam = JSON.parse(toolCreate.data).exams.find(e=>e.title === "角色新建考试");
+assert.equal(createdExam.note,"安心学一点点"); assert.equal(createdExam.noteAuthor,"小星"); assert.equal(createdExam.preparationRate,100);
+const toolUpdate = await tools.executeStudyTool({name:"manage_study_task",args:{action:"update",id:createdExam.id,description:"改成第四章",pinned:false}},ctx);
+assert.equal(toolUpdate.success,true); assert.equal(JSON.parse(toolUpdate.data).exams.find(e=>e.id===createdExam.id).description,"改成第四章");
+const toolGet = await tools.executeStudyTool({name:"get_study_plan",args:{}},ctx);
+assert.equal(toolGet.success,true); assert.ok(JSON.parse(toolGet.data).tasks[0].description); assert.ok(JSON.parse(toolGet.data).customCategories.length);
+assert.equal((await tools.executeStudyTool({name:"get_study_plan",args:{}},{...ctx,sessionId:"group"})).success,false);
+assert.equal((await tools.executeStudyTool({name:"get_study_plan",args:{}},{...ctx,characterId:"other-role"})).success,false);
+assert.equal((await tools.executeStudyTool({name:"get_study_plan",args:{}},{...ctx,signal:{aborted:true}})).success,false);
+const schema = JSON.parse(tools.STUDY_TOOLS[1].parameterSchema);
+for(const field of ["kind","description","note","subtasks","progress","weekdays","expectedMinutes","color","pinned"]) assert.ok(schema.properties[field]);
+console.log("Study role tools: exam CRUD fields, retained creation note, full details/categories, schema exposure, session isolation and cancellation passed.");

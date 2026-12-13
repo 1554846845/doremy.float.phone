@@ -295,6 +295,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
         ],
         prefixes: [
           "ai_phone_study_v1:",
+          "ai_phone_study_focus_v1:",
           "music-search-cache:",
           "music-playlist-tracks-",
           "music-playlist-detail-",
