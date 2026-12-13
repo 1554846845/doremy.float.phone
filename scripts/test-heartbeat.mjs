@@ -125,9 +125,12 @@ failRepositoryWrites = false;
 }
 
 // Real XHS save hooks: newly targeted content only, without self-generated loops.
+const xhsProfile = moduleFrom("lib/xiaohongshu-character-profile.ts", { "./checkphone-storage": { readPhoneSnapshotCache: () => null } });
+assert.equal(xhsProfile.isCharacterXiaohongshuMention("@小星 加油", { id: "a", name: "A" }, [{id:"a",name:"小星"}]), true);
 let xhsRaw = null;
 const xhsEvents = [];
 const xhsStore = moduleFrom("lib/xiaohongshu-storage.ts", {
+  "./xiaohongshu-character-profile": xhsProfile,
   "./kv-db": { kvGet: () => xhsRaw, kvSet: (_key, value) => { xhsRaw = value; }, registerKvMigration: () => {} },
   "./settings-storage": { resolveUserIdentity: () => ({ name: "user" }) },
   "./heartbeat/events": { notifyHeartbeatEvent: event => xhsEvents.push(event) },
@@ -179,6 +182,7 @@ function harness(shared = {}) {
   const mocks = {
     "../account-client": { loadActiveAccountId: () => ctx.account },
     "../character-storage": { loadCharacters: () => characters },
+    "../xiaohongshu-character-profile": xhsProfile,
     "../chat-storage": {
       CHAT_MESSAGE_PUSHED_EVENT: "chat-message-pushed", loadChatSessions: () => sessions,
       loadChatMessages: id => ctx.messages.filter(m => m.sessionId === id), resolveSessionCharacterId: s => s.characterId,
@@ -367,8 +371,9 @@ console.log("Heartbeat: policy, scoped JSON storage, four gates, silence, action
   state.lastSpokeAt = now; state.lastActionAt = now; state.lastWakeAt = now;
   state.spoken = 20; state.actions = 20;
   h.ctx.result = '{"reply":"慢慢来，已经看到你的进度啦。"}';
+  h.ctx.xhs.socialGraph = { following: [{id:"a",name:"小星"}] };
   const note = h.ctx.xhs.notes[0];
-  note.comments.push({ id: "new-comment", authorId: "user", authorName: "用户", text: "@A 今天学了一点点" });
+  note.comments.push({ id: "new-comment", authorId: "user", authorName: "用户", text: "@小星 今天学了一点点" });
   const event = { id: "urgent-comment", kind: "xhs", characterId: "a", noteId: note.id, commentId: "new-comment", reason: "新艾特", at: now };
   const chatting = h.coordinator.beginTurn({ kind: "user_reply", characterId: "a", sessionId: "session-a" });
   await h.urgent.replyToUrgentXhs(h.ctx.account, event, () => true, new Set());

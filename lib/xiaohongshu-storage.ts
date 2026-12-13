@@ -1,6 +1,7 @@
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { notifyHeartbeatEvent } from "./heartbeat/events";
 import { loadCharacters } from "./character-storage";
+import { isCharacterXiaohongshuMention } from "./xiaohongshu-character-profile";
 import { resolveUserIdentity } from "./settings-storage";
 import {
   DEFAULT_XIAOHONGSHU_PROFILE,
@@ -392,14 +393,14 @@ export function saveXiaohongshuState(state: XiaohongshuState): XiaohongshuState 
     const seen = new Set(previous.notes.flatMap(note => note.comments.map(comment => comment.id)));
     for (const note of next.notes) {
       if (seenNotes.has(note.id) || note.source === "character" || !Number.isFinite(Date.parse(note.createdAt)) || Date.now() - Date.parse(note.createdAt) > 120000) continue;
-      for (const character of loadCharacters()) if (`${note.title}\n${note.body}`.includes(`@${character.name}`)) {
+      for (const character of loadCharacters()) if (isCharacterXiaohongshuMention(`${note.title}\n${note.body}`, character, next.socialGraph.following)) {
         notifyHeartbeatEvent({ id: `xhs-mention:${note.id}:${character.id}`, kind: "xhs", characterId: character.id, noteId: note.id, reason: `小红书新艾特：${note.title.slice(0, 100)}` });
       }
     }
     for (const note of next.notes) for (const comment of note.comments) {
       if (seen.has(comment.id) || comment.authorType === "character" || !Number.isFinite(Date.parse(comment.createdAt)) || Date.now() - Date.parse(comment.createdAt) > 120000) continue;
       for (const character of loadCharacters()) {
-        if ((note.source === "character" && note.authorId === character.id) || comment.text.includes(`@${character.name}`) || note.comments.some(c => c.id === comment.replyToCommentId && c.authorType === "character" && c.authorId === character.id)) {
+        if ((note.source === "character" && note.authorId === character.id) || isCharacterXiaohongshuMention(comment.text, character, next.socialGraph.following) || note.comments.some(c => c.id === comment.replyToCommentId && c.authorType === "character" && c.authorId === character.id)) {
           notifyHeartbeatEvent({ id: `xhs:${comment.id}:${character.id}`, kind: "xhs", characterId: character.id, noteId: note.id, commentId: comment.id, reason: `小红书新评论/艾特：${comment.text.slice(0, 200)}` });
         }
       }

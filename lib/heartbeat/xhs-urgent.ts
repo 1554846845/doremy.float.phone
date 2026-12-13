@@ -1,5 +1,6 @@
 import { loadActiveAccountId } from "../account-client";
 import { loadCharacters } from "../character-storage";
+import { isCharacterXiaohongshuMention } from "../xiaohongshu-character-profile";
 import { loadChatMessages, loadChatSessions, resolveSessionCharacterId } from "../chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "../chat-engine";
 import { beginTurn } from "../turn-coordinator";
@@ -25,7 +26,7 @@ export async function replyToUrgentXhs(account: string, event: HeartbeatEvent, a
       const xhs = loadXiaohongshuState();
       const note = xhs.notes.find(n => n.id === event.noteId);
       const comment = event.commentId ? note?.comments.find(c => c.id === event.commentId) : undefined;
-      const addressed = note && (event.commentId ? comment && comment.authorId !== characterId && (note.authorId === characterId || comment.text.includes(`@${character.name}`) || note.comments.some(c => c.id === comment.replyToCommentId && c.authorType === "character" && c.authorId === characterId)) : `${note.title}\n${note.body}`.includes(`@${character.name}`));
+      const addressed = note && (event.commentId ? comment && comment.authorId !== characterId && (note.authorId === characterId || isCharacterXiaohongshuMention(comment.text, character, xhs.socialGraph?.following) || note.comments.some(c => c.id === comment.replyToCommentId && c.authorType === "character" && c.authorId === characterId)) : isCharacterXiaohongshuMention(`${note.title}\n${note.body}`, character, xhs.socialGraph?.following));
       if (!addressed || !note || (event.commentId && !comment)) return;
       const replyId = `urgent:${characterId}:${event.id}`;
       const state = await loadHeartbeatState(account, characterId, Date.now());
