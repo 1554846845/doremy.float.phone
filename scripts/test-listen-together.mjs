@@ -116,8 +116,8 @@ for (const response of [{ decodeContent: originalLrc }, { data: { decodeContent:
   transport = async (url, init) => {
     const body = JSON.parse(init.body); lyricCalls.push({ url, body });
     if (url.endsWith("/song/url/auth/merge")) return Response.json({ status: 1, data: { url: "https://cdn.test/full.mp3" } });
-    if (url.endsWith("/search/lyric")) return Response.json({ status: 1, candidates: [{ id: "bad", accesskey: "key" }, { id: "good", accesskey: "key" }] });
-    if (url.endsWith("/lyric")) return Response.json(body.id === "bad" ? { status: 1, decodeContent: "" } : { status: 1, ...response });
+    if (url.endsWith("/search/lyric")) return Response.json({ status: 200, errcode: 200, errmsg: "OK", candidates: [{ id: "bad", accesskey: "key" }, { id: "good", accesskey: "key" }] });
+    if (url.endsWith("/lyric")) return Response.json(body.id === "bad" ? { status: 1, decodeContent: "" } : { status: 200, error_code: 0, ...response });
     throw new Error("Unexpected lyric request");
   };
   const resolved = await api.resolveKugouAudio(scope, { ...track, lyrics: "[ar:Test]" });
@@ -150,6 +150,25 @@ assert.equal(collectionCalls.filter(c => c.url.endsWith("/playlist/add")).length
 assert.equal(collectionCalls.filter(c => c.url.endsWith("/playlist/tracks/add")).length, 1);
 assert.ok(collectionCalls.every(c => c.body.cookie.includes("userid=11")));
 await assert.rejects(api.kugouRequest(await api.kugouContext(scope, "user"), "/playlist/tracks/add", { listid: 7, data: "bad" }), /禁止/);
+
+// Manual collection only grants access to an explicitly selected owned playlist.
+const manualAdds = [];
+transport = async (url, init) => {
+  const body = JSON.parse(init.body);
+  if (url.endsWith("/user/playlist")) return Response.json({ status: 1, data: { info: [
+    { listid: 21, name: "我的歌单", list_create_userid: 11, count: 0 },
+    { listid: 22, name: "收藏的别人歌单", list_create_userid: 999, count: 0 },
+  ] } });
+  if (url.endsWith("/playlist/track/all/new")) return Response.json({ status: 1, data: { songs: [] } });
+  if (url.endsWith("/playlist/tracks/add")) { manualAdds.push(body); return Response.json({ status: 1 }); }
+  throw new Error("Unexpected manual collection request");
+};
+await assert.rejects(api.addUserKugouSong(scope, track, "22"), /自己创建/);
+assert.equal(manualAdds.length, 0);
+await api.addUserKugouSong(scope, track, "21");
+assert.equal(manualAdds[0].listid, "21");
+assert.ok(manualAdds[0].cookie.includes("userid=11"));
+await assert.rejects(api.kugouRequest(await api.kugouContext(scope, "user"), "/playlist/tracks/add", { listid: "21", data: "bad" }), /禁止/);
 
 // Both official identities consume only measured intervals, with uncached queries.
 for (const [owner, userid] of [["user", "11"], ["character:mio", "22"]]) {
@@ -272,6 +291,20 @@ assert.ok(payloadSeen.body.testPrompt[0].content.includes(track.lyrics), "text f
 await db.saveListenSettings(account, { ...cfg, noteApiId: "__disabled__", audioMode: "off" });
 await notes.ensureListenNote(scope, { ...textOnlyTrack, id: `kugou_${"C".repeat(32)}` }, "");
 assert.equal(modelCalls, 4, "explicitly disabled analysis must not spend quota");
+
+// Diary music survives normalization and replacement without changing diary text.
+const diaryValues = new Map();
+const diaryTypes = load("lib/diary-entry-types.ts");
+const diaryStorage = load("lib/diary-entry-storage.ts", {
+  "./kv-db": { kvGet: key => diaryValues.get(key), kvSet: (key, value) => diaryValues.set(key, value), kvRemove: key => diaryValues.delete(key), registerKvMigration() {} },
+  "./life/life-storage": { loadVirtualLifeState: () => ({ settings: {} }) }, "./diary-entry-types": diaryTypes,
+});
+const musicDiary = diaryStorage.createDiaryEntry({ characterId: scope.characterId, characterName: "Mio", title: "一起听", body: "原来的正文", blocks: [], music: track });
+assert.equal(diaryStorage.loadDiaryEntries()[0].music.id, track.id);
+diaryStorage.updateDiaryEntry(musicDiary.id, { music: secondTrack });
+assert.equal(diaryStorage.loadDiaryEntries()[0].music.id, secondTrack.id);
+assert.equal(diaryStorage.loadDiaryEntries()[0].body, "原来的正文");
+assert.equal(diaryStorage.loadDiaryEntries()[0].createdAt, musicDiary.createdAt);
 
 // Explicit lyric translation: exact row alignment, durable replay and cancellation.
 let translationCalls = 0; let translationReply;

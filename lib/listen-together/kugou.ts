@@ -49,7 +49,8 @@ export async function kugouRequest(ctx: KugouContext, path: string, params: Data
     const raw = object(await response.json()); const body = Object.keys(object(raw.body)).length ? object(raw.body) : raw;
     await assertKugouContext(ctx);
     await ctx.fence?.();
-    if (!response.ok || (body.error_code !== undefined && Number(body.error_code) !== 0) || (body.errcode !== undefined && Number(body.errcode) !== 0) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error(`酷狗请求失败（${path} · ${str(body.error_code || body.errcode || response.status)}），请检查账号授权或服务状态`);
+    const lyricSuccess = (path === "/search/lyric" || path === "/lyric") && Number(body.status) === 200 && Number(body.errcode) === 200;
+    if (!response.ok || (body.error_code !== undefined && Number(body.error_code) !== 0) || (body.errcode !== undefined && Number(body.errcode) !== 0 && !lyricSuccess) || Number(body.status) === 0 && path !== "/login/qr/check") throw new Error(`酷狗请求失败（${path} · ${str(body.error_code || body.errcode || response.status)}），请检查账号授权或服务状态`);
     return body;
   } catch (e) {
     if (controller.signal.aborted) throw new Error("音乐请求已取消或超时");
@@ -314,4 +315,17 @@ export async function syncOfficialListening(scope: ListenScope): Promise<void> {
       }
     }
   });
+}
+
+/** Explicit user action: only a verified playlist owned by this user may be changed. */
+export async function addUserKugouSong(scope: ListenScope, track: KugouTrack, listid: string): Promise<void> {
+  const ctx = await kugouContext(scope, "user");
+  const lists = await kugouPlaylists(scope, "user");
+  const target = lists.find(list => list.id === listid && list.createUser === ctx.credential!.userid);
+  if (!target) throw new Error("请选择当前主号自己创建的歌单");
+  const existing = await kugouPlaylistTracks(scope, "user", listid);
+  if (existing.some(song => song.kugou.hash === track.kugou.hash)) return;
+  userWriteTargets.set(ctx, listid);
+  const data = `${track.title.replace(/[|,]/g, " ")}|${track.kugou.hash}|${track.kugou.albumId || ""}|${track.kugou.audioId || ""}`;
+  await kugouRequest(ctx, "/playlist/tracks/add", { listid, data });
 }

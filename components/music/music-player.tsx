@@ -5,6 +5,8 @@
 import { quoteListenLyric } from "@/lib/listen-together/quote";
 import { ListenInviteButton } from "./listen-invitation";
 import { MusicArtwork } from "./music-artwork";
+import { ListenCompanions, ListenQuickActions } from "./listen-player-extras";
+import type { KugouTrack } from "@/lib/listen-together/core";
 import { uniqueLyricCredits } from "@/lib/listen-together/lyric-display";
 import { type LyricMode } from "./use-lyric-translation";
 import { parseListenLyrics } from "@/lib/listen-together/core";
@@ -175,10 +177,11 @@ export default function MusicPlayer() {
     // ── Ambient palette from cover art ──
     const coverUrl = player.currentTrack?.coverUrl;
     useEffect(() => {
+        if (player.currentTrack?.kugou) { setPalette(DEFAULT_COVER_PALETTE); return; }
         let cancelled = false;
         extractCoverPalette(coverUrl).then(p => { if (!cancelled) setPalette(p); });
         return () => { cancelled = true; };
-    }, [coverUrl]);
+    }, [coverUrl, player.currentTrack?.kugou]);
 
     // ── Comment count for current track ──
     const isNeteaseTrack = player.currentTrack?.id?.startsWith("netease_") ?? false;
@@ -459,11 +462,11 @@ export default function MusicPlayer() {
                     </button>
                 </div>
                 <div className="mp-top-actions">
-                    <button className="music-player-ctrl-btn mp-top-btn" onClick={togglePlayerStyle} title={playerStyle === "vinyl" ? "切换现代样式" : "切换黑胶样式"}>
+                    {!track.kugou && <button className="music-player-ctrl-btn mp-top-btn" onClick={togglePlayerStyle} title={playerStyle === "vinyl" ? "切换现代样式" : "切换黑胶样式"}>
                         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                             <circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none" />
                         </svg>
-                    </button>
+                    </button>}
                     <button className="music-player-ctrl-btn mp-top-btn" onClick={openMiniChat} title="聊天小窗">
                         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -478,6 +481,7 @@ export default function MusicPlayer() {
                 </div>
             </div>
 
+            {track.kugou && track.listenScope && <ListenCompanions track={track as KugouTrack} />}
             {/* Body — cover / vinyl / glow lyrics */}
             <div className="mp-invite-row"><ListenInviteButton track={track} characterId={track.listenScope?.characterId} /><label className="mp-float-setting"><input type="checkbox" checked={player.floatEnabled} onChange={event => player.setFloatEnabled(event.target.checked)} />悬浮控件</label></div>
             {view === "lyrics" && <div className="mp-translation-toolbar">
@@ -516,7 +520,7 @@ export default function MusicPlayer() {
                             </div>
                         )}
                     </div>
-                ) : playerStyle === "vinyl" ? (
+                ) : (track.kugou || playerStyle === "vinyl") ? (
                     <div className="music-player-vinyl-area" onClick={() => setView("lyrics")}>
                         <div className="music-player-vinyl-glow" />
                         <div className="music-player-vinyl" {...(player.isPlaying ? { "data-spinning": "" } : {})}>
@@ -551,6 +555,7 @@ export default function MusicPlayer() {
                 )}
             </div>
 
+            {track.kugou && track.listenScope && <ListenQuickActions track={track as KugouTrack} />}
             {/* Waveform progress */}
             <div className="mp-progress-area">
                 <div
