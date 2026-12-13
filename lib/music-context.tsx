@@ -9,7 +9,7 @@ import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { loadActiveAccountId } from "./account-client";
 import { resolveKugouAudio } from "./listen-together/kugou";
 import { ensureListenNote } from "./listen-together/notes";
-import { loadListenSettings, assertAccount } from "./listen-together/storage";
+import { loadListenSettings, assertAccount, LISTEN_UPDATED } from "./listen-together/storage";
 import { claimListenPlayer, releaseListenPlayer, useListenRuntime, recordListenLoop } from "./listen-together/player";
 import type { KugouTrack } from "./listen-together/core";
 import { registerMusicControlBridge } from "./music-control-bridge";
@@ -389,6 +389,26 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     }, [cleanupBlobUrl]);
 
     useListenRuntime(audioRef, currentTrack, isPlaying, currentTime, duration, stop);
+    // Joining a song that already loaded in solo mode must still create its
+    // independent listening note. Metadata will not fire again on invitation.
+    useEffect(() => {
+        let disposed = false;
+        const analyseJoinedSong = async () => {
+            const scope = currentTrack?.listenScope;
+            const audio = audioRef.current;
+            if (!currentTrack?.kugou || !scope || !audio || audio.readyState < 1) return;
+            const generation = loadGeneration.current;
+            const url = audio.currentSrc || audio.src;
+            const cfg = await loadListenSettings(scope.accountId);
+            if (disposed || generation !== loadGeneration.current || !cfg.together || cfg.characterId !== scope.characterId || !/^https?:\/\//.test(url)) return;
+            if (!Number.isFinite(audio.duration) || audio.duration <= 0 || (currentTrack.duration > 45 && audio.duration + 5 < currentTrack.duration * 0.85)) return;
+            await ensureListenNote(scope, currentTrack as KugouTrack, url);
+        };
+        const refresh = () => { void analyseJoinedSong().catch(() => undefined); };
+        window.addEventListener(LISTEN_UPDATED, refresh);
+        refresh();
+        return () => { disposed = true; window.removeEventListener(LISTEN_UPDATED, refresh); };
+    }, [currentTrack]);
     useEffect(() => {
         const clearAccountQueue = () => setQueueRaw(previous => previous.filter(t => !t.kugou));
         const refreshRoleQueue = () => {

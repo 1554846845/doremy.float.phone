@@ -3,6 +3,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMusicControlsOptional } from "@/lib/music-context";
+import { MusicArtwork } from "./music-artwork";
+import { guardMusicOverlayFocus, stopMusicOverlayEvent } from "@/lib/music-overlay-interaction";
 
 const DRAG_START_THRESHOLD = 6;
 const SWIPE_DISMISS_EDGE_X = 4;
@@ -70,11 +72,10 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
     }, []);
 
     const handlePointerDown = useCallback((e: React.PointerEvent) => {
+        stopMusicOverlayEvent(e);
         const target = e.target as HTMLElement;
         // Let transport buttons keep their native click behavior.
         if (target.closest("button")) return;
-        e.preventDefault();
-        e.stopPropagation();
         floatRef.current?.setPointerCapture?.(e.pointerId);
         const now = performance.now();
         dragRef.current = {
@@ -92,6 +93,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
     }, [pos]);
 
     const handlePointerMove = useCallback((e: React.PointerEvent) => {
+        e.stopPropagation();
         const d = dragRef.current;
         if (!d.active || d.pointerId !== e.pointerId) return;
         const dx = e.clientX - d.startX;
@@ -114,6 +116,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
     }, [clampPos]);
 
     const finishPointer = useCallback((e: React.PointerEvent) => {
+        stopMusicOverlayEvent(e);
         const d = dragRef.current;
         if (!d.active || d.pointerId !== e.pointerId) return;
         if (floatRef.current?.hasPointerCapture?.(e.pointerId)) {
@@ -160,7 +163,10 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
     }, [player, clampPos, dismissFloat]);
 
     const handlePointerUp = useCallback((e: React.PointerEvent) => finishPointer(e), [finishPointer]);
-    const handlePointerCancel = useCallback((e: React.PointerEvent) => finishPointer(e), [finishPointer]);
+    const handlePointerCancel = useCallback((e: React.PointerEvent) => {
+        stopMusicOverlayEvent(e);
+        dragRef.current.active = false; dragRef.current.pointerId = null;
+    }, []);
 
     if (!player || !player.currentTrack || hidden || player.floatDismissed) return null;
 
@@ -170,6 +176,16 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
         <div
             ref={floatRef}
             className="music-float"
+            role="group"
+            aria-label="音乐悬浮球"
+            tabIndex={0}
+            data-swipe-back-ignore
+            onClick={stopMusicOverlayEvent}
+            onMouseDown={stopMusicOverlayEvent}
+            onKeyDown={event => {
+                event.stopPropagation();
+                if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); guardMusicOverlayFocus(); setExpanded(value => !value); }
+            }}
             {...(expanded ? { "data-expanded": "" } : {})}
             {...(dismissing ? { "data-dismissing": "" } : {})}
             style={{ left: pos.x, top: pos.y }}
@@ -184,15 +200,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
                     <div className="music-float-vinyl-groove music-float-vinyl-groove-1" />
                     <div className="music-float-vinyl-groove music-float-vinyl-groove-2" />
                     <div className="music-float-vinyl-center">
-                        {track.coverUrl ? (
-                            <img src={track.coverUrl} alt="" className="music-float-cover-img" draggable={false} />
-                        ) : (
-                            <div className="music-float-cover-placeholder">
-                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                    <path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" />
-                                </svg>
-                            </div>
-                        )}
+                        <MusicArtwork src={track.coverUrl} className="music-float-cover-img" />
                     </div>
                 </div>
 

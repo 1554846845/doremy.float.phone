@@ -1,11 +1,12 @@
 "use client";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
+import { ListenInviteButton } from "@/components/music/listen-invitation";
 
 import { useState, useEffect, useCallback, useRef, useMemo, memo, type ComponentPropsWithoutRef, type HTMLAttributes } from "react";
 import { findCustomStickerByName, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
 import { isMediaStoreRef, loadMediaObjectUrl } from "@/lib/media-cache-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
-import { ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
+import { ChatMessage, createOrGetSession, loadChatAppSettings, resolveMeetingInviteCardConfig, updateMessageMediaStatus, updateMessageMediaData, findChatSessionById, resolveSessionCharacterId } from "@/lib/chat-storage";
 import { resolveContactCard } from "@/lib/contact-card";
 import { loadCharacters } from "@/lib/character-storage";
 import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-notification-events";
@@ -2543,6 +2544,8 @@ function MediaFileBubble({
 function MusicShareBubble({ msg, onPlay }: { msg: ChatMessage; onPlay?: (title: string, artist?: string) => void }) {
     const title = msg.mediaData?.musicTitle || "未知歌曲";
     const artist = msg.mediaData?.musicArtist || "";
+    const session = findChatSessionById(msg.sessionId);
+    const characterId = msg.senderCharacterId || (session && !session.isGroup ? resolveSessionCharacterId(session) || undefined : undefined);
     return (
         <div
             className="chat-music-share-card"
@@ -2563,6 +2566,7 @@ function MusicShareBubble({ msg, onPlay }: { msg: ChatMessage; onPlay?: (title: 
             <div className="chat-music-share-footer">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
                 <span>音乐</span>
+                <ListenInviteButton track={msg.mediaData?.musicKugouTrack} title={title} artist={artist} characterId={characterId} sessionId={msg.sessionId} />
             </div>
         </div>
     );

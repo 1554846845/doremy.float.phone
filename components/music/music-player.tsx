@@ -3,6 +3,8 @@
 // A vinyl mode is kept as a switchable style for nostalgia.
 "use client";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
+import { ListenInviteButton } from "./listen-invitation";
+import { guardMusicOverlayFocus, stopMusicOverlayEvent } from "@/lib/music-overlay-interaction";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMusicPlayer, type PlayMode } from "@/lib/music-context";
@@ -428,7 +430,7 @@ export default function MusicPlayer() {
     } as React.CSSProperties;
 
     return (
-        <div className={`music-player mp-lumen${track.kugou ? " listen-player-noir" : ""}`} style={ambientVars}>
+        <div className={`music-player mp-lumen${track.kugou ? " listen-player-noir" : ""}`} style={ambientVars} data-swipe-back-ignore onPointerDown={event => { event.stopPropagation(); if (!(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) guardMusicOverlayFocus(); }} onClick={event => event.stopPropagation()}>
             {musicToast && (
                 <div className="music-toast-overlay">
                     <div className="music-toast-chip">
@@ -457,7 +459,7 @@ export default function MusicPlayer() {
 
             {/* Header */}
             <div className="mp-top">
-                <button className="music-player-close" onClick={player.closeFullPlayer}>
+                <button type="button" className="music-player-close" aria-label="收起播放器" onPointerDown={stopMusicOverlayEvent} onClick={event => { stopMusicOverlayEvent(event); player.closeFullPlayer(); }}>
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                         <path d="M15 19 8 12l7-7" />
                     </svg>
@@ -490,6 +492,7 @@ export default function MusicPlayer() {
             </div>
 
             {/* Body — cover / vinyl / glow lyrics */}
+            <div className="mp-invite-row"><ListenInviteButton track={track} characterId={track.listenScope?.characterId} /></div>
             <div className="mp-body">
                 {view === "lyrics" ? (
                     <div className="mp-lyrics-wrap" onClick={() => setView("cover")}>

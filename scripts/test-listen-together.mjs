@@ -177,6 +177,73 @@ assert.equal(quotes.consumeListenQuote("quote-session"), "", "quotes are consume
 quotes.quoteListenLyric(scope, track, "想听这一句", 30); account = "phone-b";
 assert.equal(quotes.consumeListenQuote("quote-session"), "", "account switch discards a pending quote"); account = "phone-a";
 
+// Invitations do not opt the listener in until confirmed; exit keeps audio intact.
+let inviteTrack = track; let plays = 0; let pauses = 0; let delayedPlay;
+const inviteBridge = { getState: () => ({ currentTrack: inviteTrack }), pause: () => { pauses++; }, stop: () => { inviteTrack = null; }, playTrack: async next => { plays++; inviteTrack = next; if (delayedPlay) await delayedPlay; return { ok: true, track: next }; } };
+const invitations = load("lib/listen-together/invitation.ts", {
+  "../account-client": { loadActiveAccountId: () => account }, "../music-control-bridge": { getMusicControlBridge: () => inviteBridge },
+  "./kugou": { searchKugou: async () => [track] }, "./storage": db, "./runtime": runtime,
+});
+assert.equal(db.DEFAULT_LISTEN_SETTINGS.together, false);
+await db.saveListenSettings(account, { ...cfg, together: false });
+await invitations.acceptListenInvitation({ accountId: account, track }, "mio", () => true, () => {});
+assert.equal((await db.loadListenSettings(account)).together, true);
+assert.equal(plays, 0, "joining the current song preserves its playback progress");
+await invitations.exitTogether(account);
+assert.equal((await db.loadListenSettings(account)).together, false);
+assert.equal(pauses, 0, "exit together does not pause solo playback");
+await assert.rejects(invitations.acceptListenInvitation({ accountId: account, track }, "mio", () => false, () => {}), /取消/);
+assert.equal((await db.loadListenSettings(account)).together, false);
+let completePlay; let startedPlay;
+const started = new Promise(resolve => { startedPlay = resolve; });
+delayedPlay = new Promise(resolve => { completePlay = resolve; });
+inviteTrack = null; let validInvitation = true;
+const pendingInvite = invitations.acceptListenInvitation({ accountId: account, track }, "mio", () => validInvitation, () => startedPlay());
+await started;
+await assert.rejects(invitations.acceptListenInvitation({ accountId: account, track }, "other", () => true, () => {}), /正在处理/);
+validInvitation = false; completePlay();
+await assert.rejects(pendingInvite, /取消/);
+assert.equal((await db.loadListenSettings(account)).together, false, "late playback cannot revive a cancelled invitation");
+assert.equal(pauses, 1);
+delayedPlay = null;
+await db.saveListenSettings(account, cfg);
+await assert.rejects(invitations.acceptListenInvitation({ accountId: account, track }, "other", () => true, () => {}), /先退出/);
+await invitations.exitTogether(account);
+await invitations.acceptListenInvitation({ accountId: account, track }, "other", () => true, () => {});
+assert.equal(inviteTrack.listenScope.characterId, "other");
+assert.equal((await db.loadListenSettings(account)).characterId, "other");
+await invitations.exitTogether(account);
+await db.saveListenSettings(account, cfg);
+
+// Overlay focus guard blocks accidental restoration, but honors deliberate typing.
+const focusDocument = new EventTarget();
+class FocusElement extends EventTarget { matches() { return true; } blur() { this.blurred = true; focusDocument.activeElement = null; } }
+const input = new FocusElement(); focusDocument.activeElement = input;
+const overlay = load("lib/music-overlay-interaction.ts", {}, { document: focusDocument, HTMLElement: FocusElement });
+let prevented = 0; let stopped = 0;
+overlay.stopMusicOverlayEvent({ preventDefault: () => prevented++, stopPropagation: () => stopped++ });
+assert.equal(prevented, 1); assert.equal(stopped, 1); assert.ok(input.blurred);
+function focusEvent(type) { const event = new Event(type); Object.defineProperty(event, "target", { value: input }); focusDocument.dispatchEvent(event); }
+input.blurred = false; focusDocument.activeElement = input; focusEvent("focusin");
+assert.ok(input.blurred, "an accidental focus return is blurred during an overlay gesture");
+input.blurred = false; focusEvent("pointerdown"); focusDocument.activeElement = input; focusEvent("focusin");
+assert.equal(input.blurred, false, "an intentional tap on the composer remains usable");
+
+// Broken remote artwork becomes an icon; changing songs can load a fresh cover.
+let failedArtwork = "";
+const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
+const artwork = load("components/music/music-artwork.tsx", {
+  react: { useState: () => [failedArtwork, value => { failedArtwork = value; }] },
+  "react/jsx-runtime": jsx, "lucide-react": { Music2: () => null, UserRound: () => null },
+});
+let cover = artwork.MusicArtwork({ src: "http://cover.test/{size}/broken.jpg" });
+assert.equal(cover.type, "img"); assert.equal(cover.props.src, "https://cover.test/400/broken.jpg");
+assert.equal(cover.props.referrerPolicy, "no-referrer");
+cover.props.onError();
+assert.equal(artwork.MusicArtwork({ src: "http://cover.test/{size}/broken.jpg" }).type, "span");
+assert.equal(artwork.MusicArtwork({ src: "https://cover.test/next.jpg" }).type, "img");
+assert.equal(artwork.MusicArtwork({ src: "" }).type, "span");
+
 // A lifetime Web Lock survives a throttled tab's IDB lease expiry.
 await db.releaseLease(`player:${account}`, "player-one");
 const locks = new Set();

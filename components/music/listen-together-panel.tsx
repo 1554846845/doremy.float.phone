@@ -15,6 +15,7 @@ import { searchKugou, recommendKugou, cachedKugouPlaylists, kugouPlaylists, kugo
 import { parseListenLyrics, lyricWindow, localListenDay, type ListenScope, type KugouTrack } from "@/lib/listen-together/core";
 import { saveCharacterMusic } from "@/lib/listen-together/tools";
 import { quoteListenLyric } from "@/lib/listen-together/quote";
+import { ListenInviteButton } from "./listen-invitation";
 import { loadHeartbeatConfig, saveHeartbeatConfig, saveHeartbeatRole } from "@/lib/heartbeat/storage";
 
 type View = "user" | "character" | "search" | "daily" | "notes";
@@ -82,9 +83,9 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     window.addEventListener("music-playback-error", onError); return () => window.removeEventListener("music-playback-error", onError);
   }, []);
   useEffect(() => {
-    if (settings || settingsOnly || !account) return;
+    if (!account) return;
     let alive = true;
-    const refresh = () => { void loadListenSettings(account).then(value => { if (alive) setCfg(value); }).catch(() => undefined); };
+    const refresh = () => { void loadListenSettings(account).then(value => { if (alive) setCfg(previous => settings || settingsOnly ? { ...previous, together: value.together, characterId: value.characterId } : value); }).catch(() => undefined); };
     window.addEventListener("listen-together-updated", refresh);
     return () => { alive = false; window.removeEventListener("listen-together-updated", refresh); };
   }, [settings, settingsOnly, account]);
@@ -151,7 +152,7 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     <label>酷狗 API 地址<input placeholder="https://你的酷狗API地址" value={cfg.baseUrl} onChange={e => { ++task.current; controller.current?.abort(); setBusy(false); setQr(null); setCfg({ ...cfg, baseUrl: e.target.value }); }} /></label>
     <p className="lt-muted">兼容 MakcRe/KuGouMusicApi，服务需允许跨域 POST。凭据仅发送到此地址。</p>
     <label>一起听的角色<select value={cfg.characterId} onChange={e => { ++task.current; controller.current?.abort(); setQr(null); setTracks([]); setPlaylists([]); setCfg({ ...cfg, characterId: e.target.value }); }}><option value="">请选择角色</option>{chars.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
-    <label className="lt-check"><input type="checkbox" checked={cfg.together} onChange={e => setCfg({ ...cfg, together: e.target.checked })} />开启一起听，共享歌曲、进度与暂停状态</label>
+    <div className="lt-session-mode"><span>{cfg.together ? "双人一起听已开启" : "当前为单独听歌"}</span><ListenInviteButton characterId={cfg.characterId} /></div>
     <button className="lt-primary" disabled={busy || !cfg.characterId} onClick={() => void save()}>保存设置</button>
     {(["user", "character"] as const).map(owner => {
       const identity = owner === "user" ? "user" : `character:${cfg.characterId}`; const credential = data?.credentials.find(c => c.owner === identity);
@@ -165,7 +166,7 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     <p role="status" className="lt-status">{status}</p>
   </section>;
   return <section className="lt-panel">
-    <header><div><span className="lt-eyebrow">A SONG, TWO HEARTS</span><h2><Headphones size={22} />一起听</h2><p className="lt-muted">{chars.find(c => c.id === cfg.characterId)?.name || "选择一位角色"} · {cfg.together ? "共享此刻的声音" : "一起听尚未开启"}</p></div><button aria-label="一起听设置" onClick={() => setSettings(true)}><Settings size={19} /></button></header>
+    <header><div><span className="lt-eyebrow">A SONG, TWO HEARTS</span><h2><Headphones size={22} />一起听</h2><p className="lt-muted">{chars.find(c => c.id === cfg.characterId)?.name || "选择一位角色"} · {cfg.together ? "双人一起听 · 共享此刻" : "单独听歌"}</p><ListenInviteButton characterId={cfg.characterId} /></div><button aria-label="一起听设置" onClick={() => setSettings(true)}><Settings size={19} /></button></header>
     <div className="lt-stats"><div><Clock size={15} /><span>今日一起听</span><strong>{hours(data?.stats.find(s => s.day === localListenDay(Date.now()))?.ms || 0)}</strong></div><div><Music2 size={15} /><span>累计陪伴</span><strong>{hours(data?.stats.find(s => s.day === "total")?.ms || 0)}</strong></div></div>
     {current && <article className="lt-now"><span className="lt-eyebrow">{player.isPlaying ? "NOW PLAYING" : "PAUSED"}</span><h3>{current.title}</h3><p>{current.artist}</p><div className="lt-live-lyric">{activeLyric || "让音乐慢慢流淌"}</div><input aria-label="共享播放进度" type="range" min={0} max={player.duration || current.duration || 1} step={0.1} value={player.currentTime} onChange={e => player.seek(Number(e.target.value))} /><div className="lt-transport"><span>{time(player.currentTime)} / {time(player.duration || current.duration)}</span><button onClick={player.prev} aria-label="上一首">‹</button><button className="lt-primary" onClick={player.togglePlay}>{player.isPlaying ? "暂停" : "播放"}</button><button onClick={player.next} aria-label="下一首">›</button><button onClick={() => player.setPlayMode(player.playMode === "repeat-one" ? "sequence" : "repeat-one")}>{player.playMode === "repeat-one" ? "单曲循环" : "顺序播放"}</button></div>
       <details><summary>完整歌词 · 长按引用</summary><div className="lt-lyrics">{lyrics.length ? lyrics.map((line, i) => <button key={`${line.at}:${i}`} className={line.text === activeLyric ? "active" : ""} onPointerDown={() => { hold.current = setTimeout(() => quoteListenLyric(scope, current, line.text, line.at), 550); }} onPointerUp={() => { if (hold.current) clearTimeout(hold.current); }} onPointerCancel={() => { if (hold.current) clearTimeout(hold.current); }} onPointerLeave={() => { if (hold.current) clearTimeout(hold.current); }} onContextMenu={e => { e.preventDefault(); quoteListenLyric(scope, current, line.text, line.at); }} onKeyDown={e => { if (e.key === "Enter") quoteListenLyric(scope, current, line.text, line.at); }}>{line.text}</button>) : <p>暂无可对齐歌词，播放仍可继续。</p>}</div></details>
