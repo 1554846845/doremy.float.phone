@@ -5,6 +5,7 @@
 import { quoteListenLyric } from "@/lib/listen-together/quote";
 import { ListenInviteButton } from "./listen-invitation";
 import { MusicArtwork } from "./music-artwork";
+import { uniqueLyricCredits } from "@/lib/listen-together/lyric-display";
 import { type LyricMode } from "./use-lyric-translation";
 import { parseListenLyrics } from "@/lib/listen-together/core";
 import { guardMusicOverlayFocus, stopMusicOverlayEvent } from "@/lib/music-overlay-interaction";
@@ -240,7 +241,7 @@ export default function MusicPlayer() {
     }, [showMusicToast]);
 
     // ── Parse LRC lyrics ──
-    const parsedLyrics = useMemo(() => ({ current: parseListenLyrics(player.currentTrack?.lyrics).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics]);
+    const parsedLyrics = useMemo(() => ({ current: (player.currentTrack?.kugou ? uniqueLyricCredits(parseListenLyrics(player.currentTrack?.lyrics)) : parseListenLyrics(player.currentTrack?.lyrics)).map(line => ({ time: line.at, text: line.text })) }), [player.currentTrack?.lyrics, player.currentTrack?.kugou]);
     const [activeLyricIdx, setActiveLyricIdx] = useState(-1);
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
     const translation = player.lyricTranslation;

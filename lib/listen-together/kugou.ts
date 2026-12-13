@@ -8,7 +8,7 @@ const str = (v: unknown) => typeof v === "string" || typeof v === "number" ? Str
 const clean = (v: unknown) => str(v).replace(/<[^>]*>/g, "").trim();
 export type KugouOwner = "user" | `character:${string}`;
 export type KugouContext = { accountId: string; owner: KugouOwner; baseUrl: string; credential: Credential | null; revision: string; loginCookie?: string; fence?: () => Promise<void> };
-export type KugouPlaylist = { id: string; globalId: string; name: string; count: number; createUser: string; favorite: boolean };
+export type KugouPlaylist = { id: string; globalId: string; name: string; count: number; createUser: string; favorite: boolean; coverUrl?: string };
 export async function kugouContext(scope: ListenScope, owner: "user" | "character", anonymous = false): Promise<KugouContext> {
   assertAccount(scope.accountId);
   const cfg = await loadListenSettings(scope.accountId);
@@ -96,7 +96,7 @@ export async function kugouPlaylists(scope: ListenScope, owner: "user" | "charac
   const all: KugouPlaylist[] = [];
   for (let page = 1; page <= 20; page++) {
     const rows = findRows(await kugouRequest(ctx, "/user/playlist", { page, pagesize: 100 }, signal));
-    for (const r of rows) { const id = str(r.listid || r.list_id); if (id && !all.some(p => p.id === id)) all.push({ id, globalId: str(r.global_collection_id), name: clean(r.name || r.listname), count: Number(r.count || r.song_count || 0), createUser: str(r.list_create_userid || r.create_userid), favorite: Number(r.listid) === 1 || /我喜欢|红心/.test(str(r.name)) }); }
+    for (const r of rows) { const id = str(r.listid || r.list_id); if (id && !all.some(p => p.id === id)) all.push({ id, globalId: str(r.global_collection_id), name: clean(r.name || r.listname), count: Number(r.count || r.song_count || 0), createUser: str(r.list_create_userid || r.create_userid), coverUrl: str(r.img || r.image || r.cover || r.pic || r.sizable_cover || r.list_pic).replace(/\{size\}/g, "400").replace(/^http:\/\//, "https://") || undefined, favorite: Number(r.listid) === 1 || /我喜欢|红心/.test(str(r.name)) }); }
     if (rows.length < 100) break;
   }
   await assertKugouContext(ctx);
