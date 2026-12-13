@@ -420,7 +420,7 @@ export default function MusicPlayer() {
     } as React.CSSProperties;
 
     return (
-        <div className={`music-player mp-lumen${track.kugou ? " listen-player-noir" : ""}`} style={ambientVars} data-swipe-back-ignore onPointerDown={event => { event.stopPropagation(); if (!(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) guardMusicOverlayFocus(); }} onClick={event => event.stopPropagation()}>
+        <div className={`music-player mp-lumen${track.kugou ? " listen-player-noir" : ""}`} style={ambientVars} data-listen-view={track.kugou ? view : undefined} data-swipe-back-ignore onPointerDown={event => { event.stopPropagation(); if (!(event.target as HTMLElement).closest("input,textarea,select,[contenteditable='true']")) guardMusicOverlayFocus(); }} onClick={event => event.stopPropagation()}>
             {musicToast && (
                 <div className="music-toast-overlay">
                     <div className="music-toast-chip">
@@ -486,7 +486,7 @@ export default function MusicPlayer() {
             <div className="mp-invite-row"><ListenInviteButton track={track} characterId={track.listenScope?.characterId} /><label className="mp-float-setting"><input type="checkbox" checked={player.floatEnabled} onChange={event => player.setFloatEnabled(event.target.checked)} />悬浮控件</label></div>
             {view === "lyrics" && <div className="mp-translation-toolbar">
                 <label>歌词显示<select aria-label="歌词翻译模式" value={translation.mode} onChange={event => translation.setMode(event.target.value as LyricMode)}><option value="original">原文</option><option value="bilingual">双语对照</option><option value="chinese">中文翻译</option></select></label>
-                <small role="status">{translation.status || "首次翻译调用已配置模型，译文独立缓存"}</small>
+                <small role="status">{translation.status || (track.kugou ? "" : "首次翻译调用已配置模型，译文独立缓存")}</small>
             </div>}
             <div className="mp-body">
                 {view === "lyrics" ? (

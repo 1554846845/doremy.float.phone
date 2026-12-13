@@ -444,3 +444,49 @@
 .listen-player-noir .music-player-vinyl { animation:none!important; backdrop-filter:none; -webkit-backdrop-filter:none; background:repeating-radial-gradient(circle,#151411 0px,#151411 2px,#26221c 3px,#151411 4px); border:1px solid #d4b77d38; }
 .listen-player-noir .mp-body { flex:1 0 260px; min-height:260px; }
 @media (max-height:740px) { .listen-player-noir .lt-companion-faces>* { width:34px; height:34px; } .listen-player-noir .lt-companions { padding:5px 0; gap:2px; } }
+
+/* Fit the existing phone viewport; only lyrics and pickers scroll internally. */
+.music-player.listen-player-noir { height:100%; box-sizing:border-box; overflow:hidden; }
+.listen-player-noir .mp-top { margin-top:var(--page-header-safe-top, env(safe-area-inset-top, 12px)); padding-top:4px; }
+.listen-player-noir .lt-companions { gap:2px; padding:4px 0; font-size:11px; }
+.listen-player-noir .lt-companion-faces>* { width:34px; height:34px; }
+.listen-player-noir .lt-companions small { font-size:10px; }
+.listen-player-noir .mp-invite-row { padding:2px 12px 4px; gap:5px; }
+.listen-player-noir .lt-invite-button { padding:5px 8px; font-size:10px; }
+.listen-player-noir .mp-body { flex:1 1 0; min-height:0; container-type:size; }
+.listen-player-noir .music-player-vinyl-area { width:min(220px,65vw); height:auto; aspect-ratio:1; max-height:100%; }
+@supports (width:1cqh) { .listen-player-noir .music-player-vinyl-area { width:min(230px,90cqh,76cqw); } }
+.listen-player-noir .music-player-vinyl { width:100%; height:100%; }
+.listen-player-noir .music-player-vinyl-center { width:53%; height:53%; }
+.listen-player-noir .music-player-tonearm { display:none; }
+.listen-player-noir .lt-quick-actions { position:relative; z-index:5; width:auto; margin:4px 20px; }
+.listen-player-noir .lt-quick-buttons { gap:6px; justify-content:center; }
+.listen-player-noir .lt-quick-buttons>button { flex:0 1 auto; padding:6px 10px; border-radius:18px; font-size:11px; line-height:1.4; }
+.listen-player-noir .lt-quick-actions>small { font-size:10px; margin-top:2px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.listen-player-noir .lt-quick-actions>small:empty { display:none; }
+.listen-player-noir .lt-save-picker { position:absolute; bottom:100%; left:0; right:0; max-height: min(260px,50dvh); overflow:auto; box-shadow:0 4px 16px #0008; }
+.listen-player-noir .mp-progress-area { padding:0 20px; }
+.listen-player-noir .mp-wave { height:28px; }
+.listen-player-noir .mp-controls { padding:4px 24px 0; }
+.listen-player-noir .mp-ctrl-play { width:48px; height:48px; }
+.listen-player-noir .mp-social { gap:8px; padding:5px 12px max(8px,env(safe-area-inset-bottom,0px)); }
+.listen-player-noir .mp-social-btn { height:30px; padding:0 12px; }
+.listen-player-noir[data-listen-view="lyrics"] .lt-companions,
+.listen-player-noir[data-listen-view="lyrics"] .mp-invite-row,
+.listen-player-noir[data-listen-view="lyrics"] .lt-quick-actions,
+.listen-player-noir[data-listen-view="lyrics"] .mp-top-actions,
+.listen-player-noir[data-listen-view="lyrics"] .mp-artist { display:none; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-top { align-items:center; padding-bottom:6px; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-song { text-shadow:none; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-translation-toolbar { padding:0 16px 4px; gap:2px; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-translation-toolbar label { font-size:0; gap:0; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-translation-toolbar select { font-size:11px; padding:4px 8px; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-translation-toolbar small:empty { display:none; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-lyrics-wrap { height:100%; min-height:0; flex:1; }
+.listen-player-noir[data-listen-view="lyrics"] .mp-lyrics { height:100%; min-height:0; padding-top:12px; padding-bottom:12px; }
+@media (max-height:600px) {
+  .listen-player-noir .lt-companion-faces>* { width:28px; height:28px; }
+  .listen-player-noir .lt-companions { padding:2px 0; }
+  .listen-player-noir .mp-social { padding-top:3px; }
+  .listen-player-noir .mp-ctrl-play { width:42px; height:42px; }
+}
