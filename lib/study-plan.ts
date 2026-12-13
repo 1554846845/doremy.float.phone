@@ -11,8 +11,9 @@ export type StudyRow = {
   id: string; kind: "task" | "exam"; title: string; date: string; createdDay: string;
   category: string; color: string; cadence: "once" | "daily" | "weekly" | "stage";
   weekdays: number[]; target: number; unit: string; expectedMinutes: number;
+  examId?: string; postponed?: Record<string, string>;
   description: string; subtasks: StudySubtask[]; progress: Record<string, number>;
-  focusLogs: Array<{ id: string; day: string; minutes: number }>;
+  focusLogs: Array<{ id: string; day: string; minutes: number; title?: string; category?: string; color?: string }>;
   pinned: boolean; completed: string[]; note: string; noteAuthor: string; updatedAt: number; deleted?: boolean;
 };
 export type StudyState = { rows: StudyRow[] };
@@ -28,7 +29,7 @@ const color = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{6}$/i
 const text = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
 export function normalizeStudyRow(row: StudyRow): StudyRow {
   if (!row || !row.id || !["task", "exam"].includes(row.kind) || typeof row.title !== "string" || !validStudyDate(row.date) || !Array.isArray(row.completed) || !Number.isFinite(row.updatedAt)) throw new Error("学习数据暂不可读，请先恢复备份");
-  return { ...row, createdDay: validStudyDate(row.createdDay) ? row.createdDay : studyDay(new Date(row.updatedAt)),
+  return { ...row, examId: typeof row.examId === "string" ? row.examId : "", postponed: row.postponed && typeof row.postponed === "object" ? Object.fromEntries(Object.entries(row.postponed).filter(([from, to]) => validStudyDate(from) && typeof to === "string" && validStudyDate(to) && to > from)) : {}, createdDay: validStudyDate(row.createdDay) ? row.createdDay : studyDay(new Date(row.updatedAt)),
     color: color(row.color), description: text(row.description, 4000), note: text(row.note, 500), noteAuthor: text(row.noteAuthor, 80),
     cadence: ["once", "daily", "weekly", "stage"].includes(row.cadence) ? row.cadence : "stage",
     weekdays: Array.isArray(row.weekdays) ? [...new Set(row.weekdays.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))] : [],
@@ -51,17 +52,57 @@ async function persist(state: StudyState, account: string) {
   await kvSetAsync(key(account), JSON.stringify(state));
   if (account === loadActiveAccountId()) changed();
 }
-export const studyPeriodKey = (task: StudyRow, day = studyDay()) => task.cadence === "daily" || task.cadence === "weekly" ? day : "once";
+export function studyPeriodKey(task: StudyRow, day = studyDay()): string {
+  if (task.cadence !== "daily" && task.cadence !== "weekly") return "once";
+  return Object.entries(task.postponed || {}).filter(([, to]) => to === day).map(([from]) => from).sort()[0] || day;
+}
 export function studyProgress(task: StudyRow, day = studyDay()): number {
   const stored = task.progress[studyPeriodKey(task, day)];
   if (stored !== undefined) return Math.min(task.target, stored);
   return (studyPeriodKey(task, day) === "once" ? task.completed.length > 0 : task.completed.includes(day)) ? task.target : 0;
 }
 export function studyDue(task: StudyRow, day: string): boolean {
-  if (task.date > day) return false;
+  if (task.date > day || (task.postponed?.[day] && task.postponed[day] > day)) return false;
+  if (task.cadence === "once" || task.cadence === "stage") {
+    if (Object.entries(task.postponed || {}).some(([from, to]) => from <= day && to > day)) return false;
+  }
+  if (Object.values(task.postponed || {}).includes(day)) return true;
   if (task.cadence === "weekly") return task.weekdays.includes(new Date(`${day}T12:00:00`).getDay());
   if (task.cadence === "daily") return true;
   return !task.completed.some(d => d < day) || task.completed.includes(day);
+}
+/** Derived only: linking never rewrites the exam or historic completion records. */
+export function studyExamProgress(exam: StudyRow, tasks: StudyRow[], day = studyDay()) {
+  const linked = tasks.filter(t => !t.deleted && t.kind === "task" && t.examId === exam.id);
+  if (!linked.length) return { linkedTaskCount: 0, preparationRate: day >= exam.date ? 100 : Math.round(Math.min(1, Math.max(0, (dayNumber(day) - dayNumber(exam.createdDay)) / Math.max(1, dayNumber(exam.date) - dayNumber(exam.createdDay)))) * 100) };
+  const sum = linked.reduce((total, task) => {
+    const amount = task.date > day ? 0 : studyProgress(task, day) / task.target;
+    if (amount >= 1) return total + 1;
+    const period = studyPeriodKey(task, day);
+    const steps = task.date > day ? 0 : task.subtasks.filter(step => step.completed.includes(period)).length;
+    return total + (amount + steps) / (1 + task.subtasks.length);
+  }, 0);
+  return { linkedTaskCount: linked.length, preparationRate: Math.round(sum / linked.length * 100) };
+}
+export function studyFocusFootprints(rows: StudyRow[]) {
+  const days = new Map<string, { day: string; minutes: number; tasks: Map<string, { id: string; title: string; category: string; minutes: number }>; categories: Map<string, { name: string; color: string; minutes: number }> }>();
+  for (const row of rows) for (const log of row.focusLogs) {
+    const day = days.get(log.day) || { day: log.day, minutes: 0, tasks: new Map(), categories: new Map() };
+    const category = log.category || row.category, title = log.title || row.title;
+    const task = day.tasks.get(row.id) || { id: row.id, title, category, minutes: 0 };
+    task.minutes += log.minutes; day.tasks.set(row.id, task);
+    const tag = day.categories.get(category) || { name: category, color: log.color || row.color, minutes: 0 };
+    tag.minutes += log.minutes; day.categories.set(category, tag); day.minutes += log.minutes; days.set(log.day, day);
+  }
+  return [...days.values()].sort((a,b) => b.day.localeCompare(a.day)).map(d => ({ day: d.day, minutes: Math.round(d.minutes * 100) / 100, tasks: [...d.tasks.values()], categories: [...d.categories.values()] }));
+}
+export async function postponeStudyTask(id: string, account = loadActiveAccountId()) {
+  const task = loadStudyPlan(account).rows.find(r => r.id === id && r.kind === "task" && !r.deleted);
+  const day = studyDay();
+  if (!task || !studyDue(task, day) || studyProgress(task, day) >= task.target) throw new Error("请选择今天尚未完成的任务");
+  const date = new Date(`${day}T12:00:00`); date.setDate(date.getDate() + 1); const tomorrow = studyDay(date);
+  const period = studyPeriodKey(task, day);
+  return manageStudyTask({ action: "update", id, postponed: { ...task.postponed, ...(period !== "once" ? { [period]: tomorrow } : {}), [day]: tomorrow } }, "", account);
 }
 export function studySnapshot(account = loadActiveAccountId(), day = studyDay()) {
   const allRows = loadStudyPlan(account).rows;
@@ -86,12 +127,18 @@ export function studySnapshot(account = loadActiveAccountId(), day = studyDay())
     if (t.cadence === "daily") total += elapsed;
     else if (t.cadence === "weekly") total += Math.floor(elapsed / 7) * t.weekdays.length + Array.from({ length: elapsed % 7 }, (_, i) => (new Date(`${t.date}T12:00:00`).getDay() + i) % 7).filter(d => t.weekdays.includes(d)).length;
     else total += Number(t.date <= day);
+    if (t.cadence === "daily" || t.cadence === "weekly") {
+      const scheduled = (date: string) => date >= t.date && (t.cadence === "daily" || t.weekdays.includes(new Date(`${date}T12:00:00`).getDay()));
+      for (const from of Object.keys(t.postponed || {})) if (from <= day && scheduled(from)) total--;
+      for (const to of new Set(Object.values(t.postponed || {}))) if (to <= day && !t.postponed?.[to] && !scheduled(to)) total++;
+    } else if (Object.entries(t.postponed || {}).some(([from,to]) => from <= day && to > day)) total -= Number(t.date <= day);
     completed += t.cadence === "daily" || t.cadence === "weekly" ? new Set(t.completed.filter(d => d >= t.date && d <= day && studyDue(t, d))).size : Number(t.completed.some(d => d <= day));
   }
   const categoryMap = new Map<string, { name: string; color: string }>();
   tasks.slice().sort((a,b) => a.updatedAt - b.updatedAt).forEach(t => categoryMap.set(t.category, { name: t.category, color: t.color }));
-  return { day, exams: rows.filter(r => r.kind === "exam").sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.date.localeCompare(b.date)).map(r => ({ ...r, remainingDays: remainingDays(r.date, day), preparationRate: day >= r.date ? 100 : Math.round(Math.min(1, Math.max(0, (dayNumber(day) - dayNumber(r.createdDay)) / Math.max(1, dayNumber(r.date) - dayNumber(r.createdDay)))) * 100) })),
+  return { day, exams: rows.filter(r => r.kind === "exam").sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.date.localeCompare(b.date)).map(r => ({ ...r, remainingDays: remainingDays(r.date, day), ...studyExamProgress(r, tasks, day) })),
     tasks: tasks.map(t => ({ ...t, currentProgress: studyProgress(t, day), periodKey: studyPeriodKey(t, day), subtasks: t.subtasks.map(s => ({ ...s, done: s.completed.includes(studyPeriodKey(t, day)) })) })), today, done, rate: today.length ? Math.round(done / today.length * 100) : 0, progressRate: dayStats(day).rate, week, streak,
+    focusFootprints: studyFocusFootprints(allRows),
     weekFocusMinutes: Math.round(week.reduce((n, d) => n + d.focusMinutes, 0)), total, completed, cumulativeRate: total ? Math.min(100, Math.round(completed / total * 100)) : 0, categories: [...categoryMap.values()], customCategories: [...categoryMap.values()].filter(c => !STUDY_CATEGORIES.includes(c.name)) };
 }
 export function formatStudyShare(snapshot = studySnapshot()): string {
@@ -125,7 +172,9 @@ export async function manageStudyTask(args: Record<string, unknown>, actor = "",
       if (new Set(list.map(s => s.id)).size !== list.length) throw new Error("子步骤ID不能重复");
       return list;
     })();
-    const row: StudyRow = { ...base, id: base?.id || crypto.randomUUID(), kind: base?.kind || (input.kind === "exam" ? "exam" : "task"), title, date, createdDay: base?.createdDay || day,
+    const examId = input.examId === undefined ? base?.examId || "" : text(input.examId, 100);
+    if (input.examId !== undefined && examId && examId !== base?.examId && !state.rows.some(r => r.id === examId && r.kind === "exam" && !r.deleted)) throw new Error("关联目标已不存在，请重新选择考试");
+    const row: StudyRow = { ...base, examId, postponed: input.postponed === undefined ? base?.postponed || {} : Object.fromEntries(Object.entries(input.postponed as Record<string, string>).filter(([from, to]) => validStudyDate(from) && validStudyDate(to) && to > from)), id: base?.id || crypto.randomUUID(), kind: base?.kind || (input.kind === "exam" ? "exam" : "task"), title, date, createdDay: base?.createdDay || day,
       category: text(input.category ?? base?.category ?? "算法刷题", 32) || "学习", color: color(input.color ?? base?.color), cadence, weekdays: [...new Set(weekdays)], target, unit: text(input.unit ?? base?.unit ?? "题", 16), expectedMinutes,
       description: text(input.description ?? base?.description, 4000), subtasks, progress: base?.progress || {}, focusLogs: base?.focusLogs || [],
       pinned: typeof input.pinned === "boolean" ? input.pinned : base?.pinned || false, completed: base?.completed || [],
@@ -142,7 +191,7 @@ export async function manageStudyTask(args: Record<string, unknown>, actor = "",
     if (existing!.kind !== "task" || !Array.isArray(args.titles) || !args.titles.length || args.titles.length > 12 || args.titles.some(t => typeof t !== "string" || !t.trim())) throw new Error("请为任务提供 1～12 个小任务名称");
     result = [{ ...existing!, deleted: true, updatedAt: stamp() }, ...args.titles.map(title => make({ ...existing, title, target: 1, progress: 0, subtasks: [] }))];
   } else if (["complete", "progress", "subtask", "focus"].includes(action)) {
-    if (existing!.kind !== "task" || !studyDue(existing!, day) && existing!.date > day) throw new Error("请选择已经开始的学习任务");
+    if (existing!.kind !== "task" || action !== "focus" && !studyDue(existing!, day) && existing!.date > day) throw new Error("请选择已经开始的学习任务");
     const row = { ...existing!, progress: { ...existing!.progress }, subtasks: existing!.subtasks.map(s => ({ ...s, completed: [...s.completed] })), focusLogs: [...existing!.focusLogs], updatedAt: stamp() };
     if (action === "complete" || action === "progress") setProgress(row, action === "complete" ? args.completed === false ? 0 : row.target : Number(args.progress), day);
     if (action === "subtask") {
@@ -151,7 +200,9 @@ export async function manageStudyTask(args: Record<string, unknown>, actor = "",
     }
     if (action === "focus") {
       const minutes = Number(args.minutes); if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 720 || !text(args.focusId, 100)) throw new Error("请提供有效专注时长和记录ID");
-      if (!row.focusLogs.some(l => l.id === args.focusId)) row.focusLogs.push({ id: String(args.focusId), day, minutes: Math.round(minutes * 100) / 100 });
+      const focusDay = typeof args.focusDay === "string" ? args.focusDay : day;
+      if (!validStudyDate(focusDay) || focusDay > day) throw new Error("专注记录日期无效");
+      if (!row.focusLogs.some(l => l.id === args.focusId)) row.focusLogs.push({ id: String(args.focusId), day: focusDay, minutes: Math.round(minutes * 100) / 100, title: text(args.focusTitle || row.title, 100), category: text(args.focusCategory || row.category, 32), color: color(args.focusColor || row.color) });
     }
     result = [row];
   } else if (action === "comment") {
