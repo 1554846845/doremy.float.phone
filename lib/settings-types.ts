@@ -294,13 +294,13 @@ export type ImageGenerationSettings = {
 
 // Content apps that can have per-character bindings.
 export type ContentAppId =
-    | "chat" | "diary" | "music" | "reading"
+    | "tool_round" | "research" | "heartbeat" | "theater" | "chat" | "diary" | "music" | "reading"
     | "forum" | "cocreate" | "story" | "game" | "xiaohongshu" | "dwelling"
     | "checkphone" | "shopping" | "calendar" | "interview_magazine"
     | "moments" | "group_chat" | "vn" | "adventure" | "memo";
 
 export const CONTENT_APP_IDS: ContentAppId[] = [
-    "chat", "diary", "music", "reading",
+    "chat", "tool_round", "research", "heartbeat", "theater", "diary", "music", "reading",
     "cocreate", "story", "game", "xiaohongshu", "dwelling",
     "checkphone", "shopping", "calendar", "interview_magazine",
     "moments", "group_chat", "vn", "adventure", "memo"
@@ -313,7 +313,11 @@ export const CONTENT_APP_LABELS: Record<ContentAppId, string> = {
     reading: "阅读",
     forum: "论坛（旧）",
     cocreate: "共创",
-    story: "剧情",
+    story: "剧情（线下模式）",
+    theater: "小剧场",
+    tool_round: "角色工具调用回合",
+    research: "工具小秘书（只读检索代理）",
+    heartbeat: "后台心跳",
     game: "游戏",
     xiaohongshu: "小红书",
     dwelling: "栖所",

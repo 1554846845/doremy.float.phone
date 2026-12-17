@@ -1,4 +1,4 @@
-import { readXhsNote } from "../xiaohongshu-engine";
+import { readHeartbeatNote } from "../xiaohongshu-engine";
 import { recordXiaohongshuCommentEvent, upsertEvent } from "../xiaohongshu-memory";
 import { uuid } from "@/lib/uuid";
 import { heartbeatMusicChoices, musicHeartbeatAction } from "../listen-together/heartbeat";
@@ -168,7 +168,7 @@ async function wake(account: string, characterId: string, incoming: HeartbeatEve
           if (["diary", "memory", "xhs_comment"].includes(a.type) && !a.text) throw new Error("empty_action");
           if (a.type.startsWith("xhs_")) {
             const selected = notes.find(n=>n.id===a.noteId)!;
-            const context = await readXhsNote(selected,controller.signal);
+            const context = await readHeartbeatNote(characterId, selected,controller.signal);
             if (!valid()) return;
             // 仅在选中笔记后识图，避免每次心跳对整个列表重复 OCR。
             if (a.type === "xhs_comment" && (context.vision?.length || selected.imageDescription || selected.type === "video" || selected.comments.length)) {

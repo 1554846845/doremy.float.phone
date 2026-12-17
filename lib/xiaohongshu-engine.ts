@@ -14,6 +14,7 @@ import {
   loadPresets,
   loadRegexes,
   loadWorldBooks,
+  researchApi,
   resolveBinding,
   resolveUserIdentity,
 } from "./settings-storage";
@@ -906,6 +907,10 @@ function makeVisionMessage(text: string, imageDataUrl?: string | null): LLMMessa
 }
 
 /** 公开回复必须读完所有附件。识别失败不能降级为纯文本。 */
+export function readHeartbeatNote(characterId: string, note: XiaohongshuNote, signal?: AbortSignal) {
+  return readXhsNote(note, signal, researchApi(characterId, true));
+}
+
 export async function readXhsNote(note: XiaohongshuNote, signal?: AbortSignal, config = resolveGlobalApiConfig()) {
   if (!note.authorId || !note.authorName || typeof note.body !== "string" || !(note.body.trim() || note.title.trim()) ||
       note.imageCleanedAt || (note.type === "video" && !note.videoDescription?.trim())) throw Error("小红书原帖不完整");

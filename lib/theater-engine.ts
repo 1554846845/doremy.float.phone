@@ -8,6 +8,7 @@ import {
     loadBindingConfig,
     loadPresets,
     loadWorldBooks,
+    boundAppApi,
     resolveBinding,
     resolveUserIdentity,
 } from "./settings-storage";
@@ -99,7 +100,7 @@ function resolveRuntime(characterId: string): {
     const configs = loadApiConfigs();
     if (configs.length === 0) throw new ChatEngineError("还没有配置聊天 API，请先去「设置 → API 设置」添加。");
     const binding = resolveBinding(loadBindingConfig(), character.id, "chat");
-    const config = configs.find((item) => item.id === binding.apiConfigId) || configs[0];
+    const config = boundAppApi(character.id, "theater") || configs.find((item) => item.id === binding.apiConfigId) || configs[0];
     const presets = loadPresets();
     const preset = presets.find((item) => item.builtIn) || presets[0] || null;
     const userIdentity = resolveUserIdentity(character.id, "chat");

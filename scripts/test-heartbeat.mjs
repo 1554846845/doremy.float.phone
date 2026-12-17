@@ -184,7 +184,7 @@ function harness(shared = {}) {
     "../cloud-proactive-config": { loadCloudProactive: () => ({enabled:false}) },
     "../account-client": { loadActiveAccountId: () => ctx.account },
     "../character-storage": { loadCharacters: () => characters },
-    "../xiaohongshu-engine": {readXhsNote:async n=>{if(n.imageCleanedAt)throw Error("missing");return n;}},
+    "../xiaohongshu-engine": {readHeartbeatNote:async (_,n)=>{if(n.imageCleanedAt)throw Error("missing");return n;}},
     "../xiaohongshu-memory": {recordXiaohongshuReplyEvent:x=>ctx.lastXhs=x,recordXiaohongshuCommentEvent:x=>ctx.lastXhs=x,upsertEvent:()=>{}},
     "../xiaohongshu-character-profile": xhsProfile,
     "../chat-storage": {

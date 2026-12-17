@@ -369,6 +369,11 @@ export type EnabledTool = {
 
 export function getEnabledTools(appId?: string): EnabledTool[] {
     const tools: EnabledTool[] = [];
+    if (appId === "chat") tools.push({
+        name: "delegate_research", source: "internal", sourceId: "delegate_research",
+        description: '多轮只读检索资料库、当前聊天、角色记忆、网页、小红书笔记和识图。直接一次调用 [执行动作:delegate_research({"goal":"查询目标"})]，返回摘要和来源。',
+        parameterSchema: JSON.stringify({ type: "object", properties: { goal: { type: "string" } }, required: ["goal"] }),
+    });
     if (appId === "chat") for (const tool of STUDY_TOOLS) tools.push({ ...tool, source: "internal", sourceId: "study_plan" });
 
     const restTools = loadRestTools();

@@ -12,7 +12,8 @@ export async function cloudProactiveFetch(path: string, init: RequestInit = {}, 
   const url = new URL(base, local ? location.origin : undefined);
   const shellDefault = config.daemon && base === serviceDefault('heartbeat');
   if ((!local && !shellDefault && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash) throw new Error('请填写 /heartbeat 或 HTTPS 后台地址');
-  const r = await fetch(`${url.href.replace(/\/+$/, '')}/v1/${path}`, { ...init, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(path === 'heartbeat/xhs' ? 300000 : path === 'heartbeat/trigger' ? 65000 : 30000), headers: { 'Content-Type': 'application/json', ...init.headers, Authorization: `Bearer ${config.token}` } });
+  const timeout = AbortSignal.timeout(path === 'heartbeat/xhs' ? 300000 : path === 'heartbeat/trigger' ? 65000 : 30000);
+  const r = await fetch(`${url.href.replace(/\/+$/, '')}/v1/${path}`, { ...init, redirect: 'error', cache: 'no-store', signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout, headers: { 'Content-Type': 'application/json', ...init.headers, Authorization: `Bearer ${config.token}` } });
   if (!r.ok) throw new Error(`后台连接失败（${r.status}）`);
   return r;
 }
@@ -68,7 +69,9 @@ export async function syncCloudProactive() {
       if (daemon && (!character || !session || session.isBlacklisted)) continue;
       if (!character || !session || session.isBlacklisted) throw new Error(`角色 ${character?.name || characterId} 没有可同步的聊天，或已被拉黑`);
       const history = loadChatMessages(session.id);
-      const prompt = await buildChatPromptMessages(session, history);
+      const prompt = await buildChatPromptMessages(session, history, daemon
+        ? { appId: "heartbeat", appTags: ["chat", "heartbeat"], toolsAllowed: false, sideEffectsAllowed: false }
+        : undefined);
       const messages = prompt.llmMessages.filter(m => m.role !== 'tool').map(m => ({ role: m.role, content: typeof m.content === 'string' ? m.content : m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') }));
       const backendRequest = buildProviderRequest(prompt.config, prompt.preset, toLlmRequestMessages([]));
       const heartbeat = await daemon?.snapshot(config.account!, character, history, !!session.isMuted);

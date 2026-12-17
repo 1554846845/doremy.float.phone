@@ -1,4 +1,4 @@
-import { readXhsNote } from "../xiaohongshu-engine";
+import { readHeartbeatNote } from "../xiaohongshu-engine";
 import { recordXiaohongshuReplyEvent } from "../xiaohongshu-memory";
 import { loadActiveAccountId } from "../account-client";
 import { loadCharacters } from "../character-storage";
@@ -51,7 +51,7 @@ export async function replyToUrgentXhs(account: string, event: HeartbeatEvent, a
       turn.signal.addEventListener("abort", abort, { once: true });
       try {
         await appendHeartbeatLog(account, characterId, "silent", "xhs_urgent", event.reason);
-        const context = await readXhsNote(note,controller.signal);
+        const context = await readHeartbeatNote(characterId, note,controller.signal);
         if (!current() || !turn.isCurrent()) return;
         const prompt = [
           "【小红书新评论/艾特即时回复】这是最高优先级站内互动回合，立即查看下面真实通知，对照角色记忆按作者类型和ID确认对象，只有user是私聊用户，不凭昵称推断关系，绝不泄露私聊。结合完整评论链和图片逐张识别结果决定是否回复，存疑或不适合时输出静默标记。不要发送私聊消息。",

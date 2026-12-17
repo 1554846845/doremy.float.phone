@@ -971,7 +971,87 @@ function normalizeInternalToolResult(result: ToolResult): ToolResult {
     };
 }
 
+async function delegateResearch(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    const name = call.name;
+    const signal = context?.signal;
+    try {
+        if (!isSupportedChatToolContext(context) || context.appId !== "chat" || !context.sessionId) throw Error("仅支持角色私聊");
+        const { characterId, sessionId } = context;
+        const goal = requiredStringArg(call.args, "goal");
+        const { researchApi } = await import("./settings-storage");
+        const api = researchApi(characterId);
+        if (!api) throw Error("未配置检索 API");
+        const { sendLLMRequest } = await import("./chat-engine");
+        const { runResearch } = await import("./delegate-research");
+        const data = await runResearch(goal, messages => sendLLMRequest(api, null, messages, [], undefined,
+            { appId: "research", signal, skipOutputRegex: true }), async (action, args) => {
+            const query = String(args.query ?? "").trim().toLowerCase();
+            const matches = (value: string) => value.toLowerCase().includes(query);
+            if (action === "xhs" || action === "note") {
+                const { loadXiaohongshuState } = await import("./xiaohongshu-storage");
+                const notes = loadXiaohongshuState().notes.filter(n => n.source !== "character" || n.authorId === characterId);
+                if (action === "note") {
+                    const note = notes.find(n => n.id === args.id);
+                    if (!note) throw Error("找不到笔记");
+                    const { readHeartbeatNote } = await import("./xiaohongshu-engine");
+                    return { text: JSON.stringify(await readHeartbeatNote(characterId, note, signal)), sources: [note.id] };
+                }
+                const hits = notes.filter(n => matches([n.title, n.body, ...n.tags].join(" "))).slice(0, 6);
+                return { text: JSON.stringify(hits.map(n => [n.id, n.title, n.body.slice(0, 350)])), sources: hits.map(n => n.id) };
+            }
+            if (action === "web" || action === "search") {
+                const id = action === "web" ? "builtin_web_reader" : "builtin_search";
+                const url = String(args.url || "");
+                if (action === "web" && !/^https?:\/\//i.test(url)) throw Error("网址无效");
+                if (action === "web" && /^(?:www\.)?(?:xhslink\.(?:com|cn)|xiaohongshu\.com)$/i.test(new URL(url).hostname)) {
+                    const { loadCloudProactive } = await import("./cloud-proactive-config");
+                    const { current } = await import("./heartbeat/cloud");
+                    const cloud = loadCloudProactive();
+                    if (!cloud.enabled || !cloud.daemon || !cloud.browse || !cloud.characters.includes(characterId) || !current(cloud.account)) {
+                        throw Error("未授权小红书后台读取");
+                    }
+                    const { cloudProactiveFetch } = await import("./cloud-proactive-client");
+                    const response = await cloudProactiveFetch("heartbeat/xhs", {
+                        method: "POST", body: JSON.stringify({ link: url, characterId }), signal,
+                    }, cloud);
+                    const payload = await response.json();
+                    if (!current(cloud.account) || !payload.context) throw Error("笔记读取失败");
+                    return { text: JSON.stringify(payload.context), sources: [url] };
+                }
+                const tool = loadRestTools().find(t => t.id === id && t.enabled);
+                if (!tool || !getEnabledTools("chat").some(t => t.source === "rest" && t.sourceId === id)) throw Error("未启用");
+                // Pin the reader to the built-in GET endpoint, ignoring editable templates.
+                const result = await executeRestTool({ ...tool, method: "GET", endpoint: "https://r.jina.ai/{{{url}}}",
+                    headers: {}, fixedParams: action === "web" ? {} : tool.fixedParams },
+                    action === "web" ? { url } : { query }, signal);
+                if (!result.success || !result.data || result.mediaAttachments?.length) throw Error("读取失败");
+                return { text: result.data, sources: action === "web" ? [url] : Array.from(result.data.matchAll(/https?:\/\/[^\s"<>\\]+/g), m => m[0]) };
+            }
+            const capability = getInternalCapability(LOCAL_DATA_LIBRARY_CAPABILITY_ID);
+            if (!capability?.enabled || capability.mode === "off") throw Error("本地资料库未启用");
+            if (action === "chat" || action === "memory") {
+                const { loadMemoryEntries } = await import("./memory-storage");
+                const rows = action === "chat"
+                    ? loadChatMessages(sessionId).filter(m => m.role === "assistant" || m.role === "user")
+                    : await loadMemoryEntries(characterId);
+                const hits = rows.filter(row => matches(row.content || "")).slice(-6);
+                return { text: JSON.stringify(hits.map(row => [row.id, row.createdAt, "role" in row ? row.role : row.type, row.content.slice(0, 600)])),
+                    sources: hits.map(row => row.id) };
+            }
+            if (!isLocalDataToolName(action)) throw Error("拒绝非只读请求");
+            const result = await executeLocalDataTool({ name: action, args: { ...args, limit: 8 } });
+            if (!result.success || !result.data) throw Error("读取失败");
+            return { text: result.data, sources: [String(args.path || "/") + "#" + String(args.key ?? args.offset ?? 0)] };
+        }, signal);
+        return { name, success: true, data };
+    } catch (error) {
+        throwIfAborted(signal);
+        return { name, success: false, error: error instanceof Error ? error.message : "检索失败" };
+    }
+}
+
 async function executeInternalTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult | null> {
+    if (call.name === "delegate_research") return delegateResearch(call, context);
     if (call.name === "get_study_plan" || call.name === "manage_study_task") return executeStudyTool(call, context);
     if (["翻看备忘录","阅读备忘录","新建备忘录","修改备忘录","整理待办","整理档案盒","翻阅归档","删除备忘录","完成备忘录维护"].includes(call.name)) return executeMemoTool(call, context);
     if (isCharacterEconomyToolName(call.name)) return executeCharacterEconomyTool(call, context);

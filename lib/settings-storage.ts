@@ -1148,6 +1148,25 @@ export function setCharacterBinding(config: BindingConfig, binding: CharacterBin
     return { ...config, characterBindings: newBindings };
 }
 
+// Only explicit overrides activate the extra planning pass. Ignore deleted APIs.
+export function boundAppApi(characterId: string, appId: string, bindings = loadBindingConfig(), apis = loadApiConfigs()) {
+    const id = getCharacterBinding(bindings, characterId).appOverrides[appId]?.apiConfigId
+        || bindings.appDefaults?.[appId]?.apiConfigId;
+    return id ? apis.find(api => api.id === id) : undefined;
+}
+
+export function researchApi(characterId: string, vision = false) {
+    const bindings = loadBindingConfig();
+    const apis = loadApiConfigs();
+    const candidates = [
+        boundAppApi(characterId, "research", bindings, apis),
+        ...(vision ? [boundAppApi(characterId, "heartbeat", bindings, apis)] : []),
+        ...[undefined, "chat"].map(app => apis.find(api => api.id === resolveBinding(bindings, characterId, app).apiConfigId)),
+        apis.find(api => api.id === bindings.globalDefaults.apiConfigId),
+    ];
+    return candidates.find(api => api && (!vision || api.enableImageRecognition));
+}
+
 /**
  * Cascade resolution: global defaults → APP defaults → character defaults → character APP overrides.
  * Effective priority: character binding > APP binding > global binding.
