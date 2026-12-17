@@ -1,3 +1,4 @@
+import { uuid } from "@/lib/uuid";
 import Dexie, { type Table } from "dexie";
 export type MemoOwner = { type: "user" | "character"; id: string };
 export type MemoFolder = { id: string; owner: MemoOwner; name: string; color: string; order: number; createdAt: number; updatedAt: number };
@@ -7,7 +8,7 @@ class MemoArchiveDB extends Dexie {
   folders!: Table<MemoFolder,string>; notes!: Table<MemoNote,string>;
   constructor(){ super("floatphone-memo-archive-v1"); this.version(1).stores({folders:"id, owner.id, order, updatedAt",notes:"id, owner.id, folderId, updatedAt, pinned, archived, deletedAt, *tags"}); }
 }
-let db:MemoArchiveDB|null=null; const database=()=>db??(db=new MemoArchiveDB()); const uid=()=>crypto.randomUUID(); const same=(a:MemoOwner,b:MemoOwner)=>a.type===b.type&&a.id===b.id; const stamp=()=>Date.now();
+let db:MemoArchiveDB|null=null; const database=()=>db??(db=new MemoArchiveDB()); const uid=()=>uuid(); const same=(a:MemoOwner,b:MemoOwner)=>a.type===b.type&&a.id===b.id; const stamp=()=>Date.now();
 type MemoTimelineProjection = { id: string; sourceApp: "memo"; memoNoteId: string; timestamp: string; content: string };
 const memoTimelineKey = (characterId: string) => "memo-archive-timeline:" + characterId;
 function writeMemoTimelineEvent(characterId: string, note: MemoNote, action: "created" | "updated" = "updated"): void {

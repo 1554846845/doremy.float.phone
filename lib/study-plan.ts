@@ -1,3 +1,4 @@
+import { uuid } from "@/lib/uuid";
 import { kvGet, kvSetAsync, registerDynamicPrefix } from "./kv-db";
 import { loadActiveAccountId } from "./account-client";
 
@@ -167,14 +168,14 @@ export async function manageStudyTask(args: Record<string, unknown>, actor = "",
         const prev = base?.subtasks.find(t => t.id === item.id);
         const period = cadence === "daily" || cadence === "weekly" ? day : "once";
         const completed = typeof item.completed === "boolean" ? item.completed ? [...new Set([...(prev?.completed || []), period])] : (prev?.completed || []).filter(d => d !== period) : prev?.completed || [];
-        return { id: prev?.id || crypto.randomUUID(), title: text(item.title, 160), completed };
+        return { id: prev?.id || uuid(), title: text(item.title, 160), completed };
       });
       if (new Set(list.map(s => s.id)).size !== list.length) throw new Error("子步骤ID不能重复");
       return list;
     })();
     const examId = input.examId === undefined ? base?.examId || "" : text(input.examId, 100);
     if (input.examId !== undefined && examId && examId !== base?.examId && !state.rows.some(r => r.id === examId && r.kind === "exam" && !r.deleted)) throw new Error("关联目标已不存在，请重新选择考试");
-    const row: StudyRow = { ...base, examId, postponed: input.postponed === undefined ? base?.postponed || {} : Object.fromEntries(Object.entries(input.postponed as Record<string, string>).filter(([from, to]) => validStudyDate(from) && validStudyDate(to) && to > from)), id: base?.id || crypto.randomUUID(), kind: base?.kind || (input.kind === "exam" ? "exam" : "task"), title, date, createdDay: base?.createdDay || day,
+    const row: StudyRow = { ...base, examId, postponed: input.postponed === undefined ? base?.postponed || {} : Object.fromEntries(Object.entries(input.postponed as Record<string, string>).filter(([from, to]) => validStudyDate(from) && validStudyDate(to) && to > from)), id: base?.id || uuid(), kind: base?.kind || (input.kind === "exam" ? "exam" : "task"), title, date, createdDay: base?.createdDay || day,
       category: text(input.category ?? base?.category ?? "算法刷题", 32) || "学习", color: color(input.color ?? base?.color), cadence, weekdays: [...new Set(weekdays)], target, unit: text(input.unit ?? base?.unit ?? "题", 16), expectedMinutes,
       description: text(input.description ?? base?.description, 4000), subtasks, progress: base?.progress || {}, focusLogs: base?.focusLogs || [],
       pinned: typeof input.pinned === "boolean" ? input.pinned : base?.pinned || false, completed: base?.completed || [],

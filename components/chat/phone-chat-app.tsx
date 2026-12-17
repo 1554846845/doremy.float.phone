@@ -15,6 +15,8 @@ import { ChatSession, loadChatSessions, pushChatMessage, hydrateChatStorage, mar
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { loadCharacters } from "@/lib/character-storage";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
+import { DARK_GLASS_THEME_CSS } from "./dark-glass-theme";
+import { LIGHT_CHAT_THEME_CSS } from "./light-chat-theme";
 import { kvGet } from "@/lib/kv-db";
 import { formatXiaohongshuShareForPrompt, type ChatSharePayload } from "@/lib/chat-share";
 import { CHAT_OPEN_SESSION_EVENT, CHAT_OPEN_ADD_CONTACT_EVENT } from "@/lib/chat-notification-events";
@@ -275,6 +277,8 @@ export const PhoneChatApp = memo(function PhoneChatApp({ onClose, initialSession
         >
             {/* Homepage appearance CSS is the lowest chat styling layer. */}
             {chatAppCSS && <SessionCustomCSS css={chatAppCSS} scope=".chat-app" />}
+            <style id="dark-glass-theme" dangerouslySetInnerHTML={{ __html: DARK_GLASS_THEME_CSS }} />
+            <style id="light-chat-theme" dangerouslySetInnerHTML={{ __html: LIGHT_CHAT_THEME_CSS }} />
             {/* The Main Content Area */}
             <div className="chat-main-content relative flex-1 flex flex-col overflow-hidden" {...(activeSession || activeMascot ? { "data-covered-by-room": "" } : {})}>
                 {activeTab === "messages" && <ChatMessageList onCloseApp={onClose} onOpenHistorySearch={() => setShowHistorySearch(true)} activeSession={activeSession} onSelectSession={(session) => { setActiveMascot(false); setActiveSession(session); }} onSelectMascot={handleSelectMascot} />}

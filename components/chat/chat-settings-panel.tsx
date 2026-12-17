@@ -11,6 +11,7 @@ import {
     saveChatSessions,
     loadChatSessions,
     loadChatMessages,
+    resolveSessionCharacterId,
     loadChatContacts,
     getChatMessagePreview,
     pushChatMessage,
@@ -51,7 +52,8 @@ import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
 import { SessionChatSoundsSection } from "@/components/chat/session-chat-sounds";
-import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
+import { FavoritesPage } from "./favorites-page";
+import { Bookmark, ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { ConfirmDialog } from "@/components/ui/modal";
@@ -457,6 +459,8 @@ export function ChatSettingsPanel({
     const [editingBilingualPrompt, setEditingBilingualPrompt] = useState(false);
     const [editingCSS, setEditingCSS] = useState(false);
     const [showScreenEffects, setShowScreenEffects] = useState(false);
+    const [showFavorites, setShowFavorites] = useState(false);
+    const favoriteCharacter = !session.isGroup && resolveSessionCharacterId(session);
     const [showSearch, setShowSearch] = useState(false);
     // TA 的电脑：翻看角色云端电脑（连接了角色电脑才显示入口）
     const [showComputer, setShowComputer] = useState(false);
@@ -1119,6 +1123,11 @@ export function ChatSettingsPanel({
                             </div>
                         </button>
                     )}
+                    {favoriteCharacter && <button className="menu-item" onClick={() => setShowFavorites(true)}>
+                        <ChatInfoIcon icon={Bookmark} color="#1A1A1A" />
+                        <div className="menu-label-group"><span className="menu-label">消息收藏 / 拾句</span></div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>}
                     <button className="menu-item" onClick={openSearchPanel}>
                         <ChatInfoIcon icon={Search} color={BINDING_ACCENTS.api} />
                         <div className="menu-label-group"><span className="menu-label">查找聊天记录</span></div>
@@ -1956,6 +1965,8 @@ export function ChatSettingsPanel({
                 />
             )}
 
+            {showFavorites && favoriteCharacter && <FavoritesPage characterId={favoriteCharacter}
+                sessionId={session.id} onBack={() => setShowFavorites(false)} onJump={jumpToSearchMessage} />}
             {/* Sub-page: Search History */}
             {showSearch && (
                 <div style={{ position: "absolute", inset: 0, zIndex: 9999, background: "#ffffff" }}>

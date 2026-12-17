@@ -651,6 +651,10 @@ private fun maybePurgeStaleWebCache(view: WebView) {
     view.evaluateJavascript(script, null)
 }
 
+private val uuidCompatScript by lazy {
+    assets.open("uuid-compat.js").bufferedReader().use { it.readText() }
+}
+
 private fun secureBridgeBootstrapScript(): String {    val nonceJson = org.json.JSONObject.quote(bridgeNonce)
     return """
         (function () {
@@ -658,7 +662,13 @@ private fun secureBridgeBootstrapScript(): String {    val nonceJson = org.json.
           const nonce = $nonceJson;
           // 不靠 UA 标记也能让网页认出「我在壳里」。文档开始时注入，
           // 比页面脚本更早，避免首屏判断走错分支。
+          $uuidCompatScript
           window.__FLOAT_SHELL__ = true;
+          window.__FLOAT_SERVICES__ = {
+            ebb: "http://47.242.170.178/ebb",
+            heartbeat: "http://47.242.170.178/heartbeat",
+            draw: "http://47.242.170.178/draw"
+          };
           window.__FLOAT_SHELL_VERSION__ = "$VERSION";
           const attach = (publicName, privateName) => {
             if (Object.prototype.hasOwnProperty.call(window, publicName)) return;
@@ -1171,6 +1181,7 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onResume() {
         super.onResume()
+        MusicService.syncProgress()
         isForeground = true
         // 拦截页点了「申请用一会儿」：唤起专注 app 打开预填申请单
         // 按内容去重（同一份申请只唤醒一次；下次拦截产生新申请会再次唤醒）
@@ -1189,6 +1200,8 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
 
     override fun onPause() {
         isForeground = false
+        MusicService.leaveForeground()
+        finishWebAudioGuard()
         super.onPause()
     }
 
@@ -1306,7 +1319,55 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
         HarnessAgent.attach(this, webView)
 
         webView.webViewClient = object : WebViewClient() {
+            private val login = SiteLogin(this@MainActivity)
+            private var attemptedLogin = false
+
+            override fun onReceivedHttpAuthRequest(
+                view: WebView, handler: android.webkit.HttpAuthHandler, host: String, realm: String
+            ) {
+                if (host != Uri.parse(SITE_URL).host || !isTrustedShellOrigin(view.url ?: SITE_URL)
+                    || isFinishing || isDestroyed) {
+                    handler.cancel()
+                    return
+                }
+                val scope = "$SITE_URL|$realm|phone"
+                if (!attemptedLogin && handler.useHttpAuthUsernamePassword()) {
+                    login.read(scope)?.let {
+                        attemptedLogin = true
+                        handler.proceed("phone", it)
+                        return
+                    }
+                }
+                login.clear()
+                val remember = android.widget.CheckBox(view.context).apply {
+                    text = "在此设备记住 30 天"
+                    isChecked = true
+                }
+                val password = android.widget.EditText(view.context).apply {
+                    hint = "站点密码"
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("登录 " + host)
+                    .setMessage("账号 phone。HTTP 连接会明文传输密码和对话。")
+                    .setView(android.widget.LinearLayout(view.context).apply {
+                        orientation = android.widget.LinearLayout.VERTICAL
+                        addView(password)
+                        addView(remember)
+                    })
+                    .setPositiveButton("登录") { _, _ ->
+                        attemptedLogin = true
+                        val value = password.text.toString()
+                        if (remember.isChecked && value.isNotEmpty()) login.save(scope, value)
+                        handler.proceed("phone", value)
+                    }
+                    .setNegativeButton("取消") { _, _ -> handler.cancel() }
+                    .setOnCancelListener { handler.cancel() }
+                    .show()
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (MusicService.active) stopService(Intent(this@MainActivity, MusicService::class.java))
                 trustedShellUrl = url ?: trustedShellUrl
                 HarnessAgent.updateUrl(url)
                 if (!secureBridgeDocumentStartInstalled && isTrustedShellPage()) {
@@ -1609,7 +1670,10 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // 临时唤出状态栏后、或从锁屏/多任务回来时焦点变化，需要重新隐藏一次
-        if (hasFocus) hideSystemStatusBar()
+        if (hasFocus) {
+            hideSystemStatusBar()
+            if (guardingWebAudio) MusicService.syncProgress()
+        }
     }
 
     /**
@@ -1654,6 +1718,7 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
      */
     override fun onStop() {
         super.onStop()
+        CookieManager.getInstance().flush()
         if (!recoveryBoot) {
             runCatching { CallOverlayService.onHostBackground() }
             runCatching { CheckInService.onHostBackground(this) }
@@ -1661,7 +1726,26 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
         }
     }
 
+    private val restoreWebAudio = Runnable {
+        guardingWebAudio = false
+        if (::webView.isInitialized && !isDestroyed) webView.settings.mediaPlaybackRequiresUserGesture = false
+    }
+    private var guardingWebAudio = false
+    private fun finishWebAudioGuard() {
+        if (!guardingWebAudio) return
+        guardingWebAudio = false
+        webView.removeCallbacks(restoreWebAudio)
+        restoreWebAudio.run()
+    }
+
     override fun onStart() {
+        if (::webView.isInitialized && !recoveryBoot && MusicService.beginForeground() &&
+            !webView.settings.mediaPlaybackRequiresUserGesture) {
+            // Gate autoplay before WebView becomes visible, without pausing the page.
+            guardingWebAudio = true
+            webView.settings.mediaPlaybackRequiresUserGesture = true
+            webView.postDelayed(restoreWebAudio, 1500L)
+        }
         super.onStart()
         if (!recoveryBoot) {
             runCatching { CallOverlayService.onHostForeground() }
@@ -1684,7 +1768,10 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
         // Recovery mode intentionally returns before creating a WebView. Keep its
         // lifecycle safe: touching a lateinit WebView here would crash the recovery UI.
         if (::webView.isInitialized) {
-            if (ShellBus.webView === webView) ShellBus.webView = null
+            if (ShellBus.webView === webView) {
+                stopService(Intent(this, MusicService::class.java))
+                ShellBus.webView = null
+            }
             runCatching { CookieManager.getInstance().flush() }
             runCatching { webView.stopLoading() }
             runCatching { webView.destroy() }
@@ -1836,6 +1923,63 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
+
+        @JavascriptInterface
+        fun musicChunk(id: String, data: String, first: Boolean): Boolean {
+            if (!isTrustedShellPage() || !MusicService.validId(id) || data.length > 262144) return false
+            return runCatching {
+                val file = MusicService.cache(this@MainActivity, id)
+                if (first) {
+                    file.parentFile?.mkdirs()
+                    file.parentFile?.listFiles()?.filter { it != file }?.forEach { it.delete() }
+                }
+                require(file.length() < 268435456L || first)
+                java.io.FileOutputStream(file, !first).use {
+                    it.write(android.util.Base64.decode(data, android.util.Base64.NO_WRAP))
+                }
+                true
+            }.getOrDefault(false)
+        }
+
+        @JavascriptInterface
+        fun nativeMusic(state: String) {
+            if (!isTrustedShellPage() || state.length > 32768) return
+            val data = JSONObject(state)
+            val id = data.getString("id")
+            require(MusicService.validId(id))
+            val action = data.getString("action")
+            val url = data.optString("url")
+            if (action == "open" && url.isNotEmpty()) {
+                val source = requireNotNull(url.toHttpUrlOrNull())
+                require(isPublicResolverHost(source.host) && source.username.isEmpty() && source.password.isEmpty())
+            }
+            runOnUiThread {
+                if (isDestroyed || !isTrustedShellPage()) return@runOnUiThread
+                val service = Intent(this@MainActivity, MusicService::class.java).putExtra("native", state)
+                runCatching {
+                    if (action == "open") startForegroundService(service)
+                    else if (action == "clear") {
+                        MusicService.cache(this@MainActivity, id).delete()
+                        if (MusicService.active) startService(service) else stopService(service)
+                    } else startService(service)
+                }.onFailure { MusicService.failure(id) }
+            }
+        }
+
+        @JavascriptInterface
+        fun updateMusic(state: String) {
+            if (!isTrustedShellPage() || state.length > 8192) return
+            val data = runCatching { JSONObject(state) }.getOrNull() ?: return
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !isTrustedShellPage()) return@runOnUiThread
+                val service = Intent(this@MainActivity, MusicService::class.java)
+                when {
+                    !data.has("title") -> stopService(service)
+                    MusicService.active || data.optBoolean("playing") ->
+                        runCatching { startForegroundService(service.putExtra("state", state)) }
+                }
+            }
+        }
 
         /** TTS 发声时临时申请可 duck 的焦点；不在整个通话期间独占音频。 */
         @JavascriptInterface

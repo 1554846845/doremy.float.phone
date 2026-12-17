@@ -1,3 +1,4 @@
+import { uuidBootstrap } from "@/lib/uuid";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
@@ -36,6 +37,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <head>
+        <script id="uuid-compat" dangerouslySetInnerHTML={{ __html: uuidBootstrap() }} />
         <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <meta name="theme-color" content="#f8f7f2" />
         <link rel="apple-touch-icon" href="/icon-192.png" />

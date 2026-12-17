@@ -48,6 +48,12 @@ android-shell/**/build/
 *.p12
 *.pfx
 
+# Local heartbeat daemon snapshots and model credentials
+/heartbeat.json*
+/data/message-favorites/
+__pycache__/
+*.py[cod]
+
 # Cloudflare local secrets and runtime
 .dev.vars
 .wrangler/

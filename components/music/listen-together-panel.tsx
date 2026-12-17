@@ -1,4 +1,6 @@
 "use client";
+import { dailyMusic } from "@/lib/listen-together/daily";
+import { uuid } from "@/lib/uuid";
 import Image from "next/image";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -80,7 +82,7 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
           const cached = await cachedKugouPlaylists({ accountId: account, characterId: cfg.characterId }, owner);
           if (valid()) setPlaylists(cached || []);
         }
-        const lists = await kugouPlaylists({ accountId: account, characterId: cfg.characterId }, owner, abort.signal);
+        const lists = await kugouPlaylists({ accountId: account, characterId: cfg.characterId }, owner, abort.signal, true);
         if (valid()) setPlaylists(lists);
       } catch { /* Keep cached lists; foreground actions report actionable errors. */ }
       finally { refreshing = false; }
@@ -129,7 +131,7 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
           const userid = String(d.userid || ""); const token = String(d.token || "");
           if (!userid || !token || /[;\r\n]/.test(userid + token)) throw new Error("登录响应缺少有效凭据");
           await saveCredential({ id: credentialKey(qr.context.accountId, qr.context.owner), accountId: qr.context.accountId, owner: qr.context.owner, baseUrl: qr.context.baseUrl, userid, token,
-            cookie: `${qr.context.loginCookie || ""}; userid=${userid}; token=${token}`, revision: crypto.randomUUID(), nickname: String(d.nickname || d.username || userid) });
+            cookie: `${qr.context.loginCookie || ""}; userid=${userid}; token=${token}`, revision: uuid(), nickname: String(d.nickname || d.username || userid) });
           if (alive) { setQr(null); setStatus("登录成功，凭据已持久化保存"); } return;
         }
         if (state === 0) throw new Error("二维码已过期，请重新扫码");
@@ -143,15 +145,36 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     await saveListenSettings(account, cfg);
     const next = await loadListenSettings(account); setCfg(next); setStatus("一起听设置已保存");
   });
-  const switchView = (next: View) => { ++task.current; controller.current?.abort(); setBusy(false); setView(next); setSelectedPlaylist(null); setTracks([]); setPlaylists([]); setStatus(""); };
+  const [reasons, setReasons] = useState<string[]>([]);
+  const showDaily = useCallback(() => run(async (_, valid) => {
+    const result = await dailyMusic({ accountId: account, characterId: cfg.characterId });
+    if (!valid()) return;
+    setTracks(result.tracks); setReasons(result.reasons);
+    setStatus("今日为你挑选 · 20 首");
+  }), [account, cfg.characterId, run]);
+  useEffect(() => {
+    if (view !== "daily" || !ready || settings || !playlistIdentity) return;
+    let day = "";
+    const refresh = () => {
+      const today = localListenDay(Date.now());
+      if (today === day) return;
+      day = today;
+      setTracks([]); setReasons([]); void showDaily();
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [view, ready, settings, playlistIdentity, showDaily]);
+  const switchView = (next: View) => { if (next === view && next === "daily") return; setReasons([]); ++task.current; controller.current?.abort(); setBusy(false); setView(next); setSelectedPlaylist(null); setTracks([]); setPlaylists([]); setStatus(""); };
   const load = (owner: "user" | "character", daily = false) => run(async (signal, valid) => {
-    if (daily) { const songs = await recommendKugou(scope, owner, signal); if (valid()) { setTracks(songs); setPlaylists([]); setStatus(`${owner === "user" ? "主号" : "角色账号"}每日推荐 · ${songs.length} 首`); } }
+    if (daily) { setReasons([]); const songs = await recommendKugou(scope, owner, signal); if (valid()) { setTracks(songs); setPlaylists([]); setStatus(`${owner === "user" ? "主号" : "角色账号"}每日推荐 · ${songs.length} 首`); } }
     else { const lists = await kugouPlaylists(scope, owner, signal); if (valid()) { setPlaylists(lists); setTracks([]); setStatus(lists.length ? "请选择歌单" : "当前账号暂无歌单"); } }
   });
   const login = (owner: "user" | "character") => run(async (signal, valid) => {
     await saveListenSettings(account, cfg);
     const context = await kugouContext(scope, owner, true);
-    context.loginCookie = `userid=0; token=; KUGOU_API_GUID=${crypto.randomUUID().replace(/-/g, "")}; KUGOU_API_DEV=${crypto.randomUUID().replace(/-/g, "")}`;
+    context.loginCookie = `userid=0; token=; KUGOU_API_GUID=${uuid().replace(/-/g, "")}; KUGOU_API_DEV=${uuid().replace(/-/g, "")}`;
     const response = await kugouRequest(context, "/login/qr/key", {}, signal); const d = object(response.data);
     const key = String(d.qrcode || d.key || ""); if (!key) throw new Error("API 未返回二维码 key，请检查接口版本");
     const image = object((await kugouRequest(context, "/login/qr/create", { key, qrimg: true }, signal)).data).base64;
@@ -204,11 +227,14 @@ export default function ListenTogetherPanel({ settingsOnly = false }: { settings
     {!cfg.baseUrl && <p>先在设置中连接酷狗 API，并分别扫码登录两套账号。</p>}
     {view === "search" && <form className="lt-search" onSubmit={e => { e.preventDefault(); void run(async (signal, valid) => { const results = await searchKugou(scope, query, signal); if (valid()) { setTracks(results); setStatus(results.length ? `找到 ${results.length} 首` : "未找到歌曲"); } }); }}><input aria-label="搜索歌曲或歌手" placeholder="想和你听哪一首？" value={query} onChange={e => setQuery(e.target.value)} /><button aria-label="搜索" disabled={busy}><Search size={18} /></button></form>}
     {!selectedPlaylist && (view === "user" || view === "character") && <div className="lt-actions"><button disabled={busy} onClick={() => void load(view === "user" ? "user" : "character")}><RefreshCw size={14} />读取{view === "user" ? "我的" : "角色"}酷狗歌单</button>{view === "character" && <button disabled={busy} onClick={() => void load("character", true)}>刷角色独立推荐</button>}</div>}
-    {view === "daily" && <button disabled={busy} onClick={() => void load("user", true)}>查看主号每日推荐</button>}
+    {view === "daily" && <div className="lt-actions">
+      <button disabled={busy} onClick={() => void showDaily()}>{chars.find(c => c.id === cfg.characterId)?.name || "角色"}的每日 20 首</button>
+      <button disabled={busy} onClick={() => void load("user", true)}>查看主号每日推荐</button>
+    </div>}
     <p role="status" className="lt-status">{busy ? "正在连接音乐…" : status}</p>
     {!selectedPlaylist && !!playlists.length && <section className="lt-playlists"><h3>歌单 <small>{playlists.length}</small></h3><div className="lt-playlist-rail">{playlists.map(list => <button className="lt-playlist-card" key={list.id} disabled={busy} onClick={() => void run(async (signal, valid) => { const rows = await kugouPlaylistTracks(scope, view === "user" ? "user" : "character", list.id, signal); if (valid()) { setTracks(rows); setSelectedPlaylist(list); setStatus(""); } })}><MusicArtwork src={list.coverUrl} alt={`${list.name}封面`} className="lt-playlist-cover" /><strong>{list.name}</strong><small>{list.count} 首{list.favorite ? " · 红心" : ""}</small></button>)}</div></section>}
     {selectedPlaylist && <section className="lt-playlist-detail"><button className="lt-detail-back" onClick={() => { setSelectedPlaylist(null); setTracks([]); setStatus(""); }}><ArrowLeft size={16} />返回歌单</button><div className="lt-detail-hero"><MusicArtwork src={selectedPlaylist.coverUrl || tracks[0]?.coverUrl} alt={`${selectedPlaylist.name}封面`} className="lt-detail-cover" /><div><span className="lt-eyebrow">PLAYLIST</span><h3>{selectedPlaylist.name}</h3><p>{tracks.length} 首歌曲</p></div></div><button className="lt-primary lt-play-all" disabled={busy || !tracks.length} onClick={() => void play(tracks[0], tracks)}><Play size={16} fill="currentColor" />播放全部</button><h3 className="lt-track-heading">歌曲 <small>{tracks.length}</small></h3></section>}
-    {tracks.map(track => <div className="lt-list" key={track.id}><button className="lt-song" disabled={busy} onClick={() => void play(track, tracks)}><MusicArtwork src={track.coverUrl} alt={`${track.title}封面`} className="lt-track-cover" /><span><strong>{track.title}</strong><small>{track.artist} · {time(track.duration)}</small></span></button><button aria-label={`将${track.title}加入共享队列`} title="加入共享队列" onClick={() => void getMusicControlBridge()?.addToQueue([track])}>＋</button></div>)}
+    {tracks.map((track, index) => <div className="lt-list" key={track.id}><button className="lt-song" disabled={busy} onClick={() => void play(track, tracks)}><MusicArtwork src={track.coverUrl} alt={`${track.title}封面`} className="lt-track-cover" /><span><strong>{track.title}</strong><small>{track.artist} · {time(track.duration)}</small>{view === "daily" && reasons[index] && <small style={{ whiteSpace: "normal", lineHeight: 1.5 }}>{reasons[index]}</small>}</span></button><button aria-label={`将${track.title}加入共享队列`} title="加入共享队列" onClick={() => void getMusicControlBridge()?.addToQueue([track])}>＋</button></div>)}
     {view === "character" && !selectedPlaylist && <><h3>角色本地收藏与备注</h3>{data?.local.map(row => <article className="lt-note" key={row.id}><button onClick={() => void play(row.track as KugouTrack)}>{row.track.title}</button><small>{row.remote === "synced" ? "酷狗已同步" : "酷狗待同步，本地已保存"}</small><p>{row.remark || "暂无备注"}</p>{row.remote === "pending" && <button disabled={busy} onClick={() => void run(async () => { const saved = await saveCharacterMusic(scope, row.track as KugouTrack, row.remark, row.playlistName || "一起听收藏", row.favorite); setStatus(saved.remote === "synced" ? "角色歌单已同步" : "酷狗仍不可用，已保留本地备注"); })}>重试同步</button>}</article>)}</>}
     {view === "notes" && <><p className="lt-muted"><BookOpen size={14} />独立存储，不占用日常长期记忆与游戏记忆。</p>{!data?.notes.length && <p>首次播放新歌后，会在这里留下笔记。</p>}{data?.notes.map(note => <article className="lt-note" key={note.id}><h3>{note.track.title}</h3><small>{note.source === "audio" ? "完整音频理解" : note.source === "lyrics" ? "完整歌词分析" : "歌曲信息兜底"}</small><p>{note.mood}</p><p>{note.impression}</p><div className="lt-chips">{note.sections.map((s, i) => <span key={i}>{time(s.at)} {s.kind === "chorus" ? "副歌" : s.kind === "intro" ? "前奏" : "间奏"}</span>)}</div><button onClick={() => void listenDb.notes.update(note.id, { favorite: !note.favorite }).then(listenChanged)}>{note.favorite ? "♥ 最喜欢" : "♡ 设为喜欢"}</button></article>)}</>}
     {!!visibleStats?.filter(s => s.day.startsWith("track:")).length && <details><summary>{view === "user" ? "主号共同听歌足迹" : "角色共同听歌足迹"}</summary><p>本机记录真实播放时长，并向双方酷狗账号提交播放记录与时长；官方累计分钟数以酷狗实际入账为准。{pendingHistory ? `待同步 ${pendingHistory} 条，联网后自动重试。` : ""}</p>{syncErrors?.map((error, index) => <p role="status" key={index}>{error}</p>)}{visibleStats!.filter(s => s.day.startsWith("track:")).map(row => <p key={row.id}>{row.title} · 播放 {row.plays} 次 · 单曲循环 {row.loops} 次 · {hours(row.ms)}</p>)}</details>}

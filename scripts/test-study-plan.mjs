@@ -10,6 +10,7 @@ class Clock extends Date { constructor(...args) { super(...(args.length ? args :
 const local = new Map(); const remote = new Map();
 let configured = false, fail = false, beforeUpload;
 const mocks = {
+  "@/lib/uuid": { uuid: randomUUID },
   "./kv-db": { kvGet: k => local.get(k) || null, kvSetAsync: async (k, v) => local.set(k, v), kvRemove: k => local.delete(k), registerDynamicPrefix() {} },
   "./account-client": { loadActiveAccountId: () => account },
   "./cloud-backup/config": { loadCloudBackupConfig: () => ({}), isCloudBackupConfigured: () => configured },

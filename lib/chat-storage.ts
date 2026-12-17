@@ -1,4 +1,4 @@
-import { getListenSnapshot, rememberListenWords } from "./listen-together/runtime";
+import { rememberListenWords } from "./listen-together/runtime";
 import type { MusicTrack } from "./music-storage";
 // lib/chat-storage.ts
 
@@ -1647,16 +1647,12 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         status: msg.status || "sent"
     };
 
-    // Music metadata is captured once; main message text and memory pipelines stay untouched.
-    try {
+    // Live playback belongs to the request only. Keep legacy message fields readable.
+    if (newMsg.role === "assistant") {
         const session = _sessionsCache.find(s => s.id === msg.sessionId);
         const characterId = session && !session.isGroup ? resolveSessionCharacterId(session) : "";
-        const listening = characterId ? getListenSnapshot(characterId) : null;
-        if ((newMsg.role === "user" || newMsg.role === "assistant") && listening?.playing && listening.track) {
-            newMsg.listenMusic = { title: listening.track.title, trackId: listening.track.id, seconds: listening.seconds };
-            if (newMsg.role === "assistant") rememberListenWords(characterId!, newMsg.content);
-        }
-    } catch { /* Music state must never block chat persistence. */ }
+        if (characterId) rememberListenWords(characterId, newMsg.content);
+    }
 
     // 来源推断：旧调用方没传 channel 时按 origin/session 兜底，保证每条消息都能追溯。
     if (!newMsg.channel) {

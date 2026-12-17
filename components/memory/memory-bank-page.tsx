@@ -2,6 +2,7 @@
 
 import { Component, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, type LucideIcon } from "lucide-react";
+import { FavoritesPage } from "@/components/chat/favorites-page";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { getMemoryEventSourceTag, MEMORY_SOURCE_TAG_ORDER, MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
@@ -24,6 +25,7 @@ import {
     loadMemorySummaryStatus,
 } from "@/lib/memory-storage";
 import { hydrateChatStorage } from "@/lib/chat-storage";
+import { suppressNativeSummaries } from "@/lib/ebbingflow";
 import { loadNativeTimeline, type NativeTimelineEntry } from "@/lib/short-term-assembler";
 import { runSummarizationPipeline } from "@/lib/memory-summarizer";
 import { runCoreMemoryPipeline } from "@/lib/core-memory-builder";
@@ -206,6 +208,8 @@ export function MemoryBankPage({
 }: Props) {
     const [config, setConfig] = useState<MemoryConfig>(loadMemoryConfig);
     const [characters, setCharacters] = useState<CharacterMemoryInfo[]>([]);
+    const [favoritesId, setFavoritesId] = useState<string | null>(null);
+    useEffect(() => setFavoritesId(null), [view, selectedCharId]);
     const [activeTab, setActiveTab] = useState<MemoryTab>("short");
     const [coreEntries, setCoreEntries] = useState<MemoryEntry[]>([]);
     const [longTermEntries, setLongTermEntries] = useState<MemoryEntry[]>([]);
@@ -297,7 +301,7 @@ export function MemoryBankPage({
             await new Promise(resolve => setTimeout(resolve, 0));
             if (isCancelled?.()) return;
             let stCount = 0;
-            try { stCount = loadNativeTimeline(info.character.id).length; } catch { /* ignore */ }
+            try { if (!suppressNativeSummaries()) stCount = loadNativeTimeline(info.character.id).length; } catch { /* ignore */ }
             if (isCancelled?.()) return;
             setCharacters(prev => prev.map(item =>
                 item.character.id === info.character.id ? { ...item, shortTermCount: stCount } : item));
@@ -336,7 +340,7 @@ export function MemoryBankPage({
             (entry.sourceApp === "life" && entry.sourceDetail === "life_shared_event") ||
             (entry.sourceApp === "photo_wall" && entry.sourceDetail === "photo_wall_creation");
         const sharedEvents = timeline.filter(isSharedEvent);
-        setShortTermEvents(timeline.filter(e => !isSharedEvent(e)).slice(-MEMORY_TIMELINE_ENTRY_CAP));
+        setShortTermEvents(suppressNativeSummaries() ? [] : timeline.filter(e => !isSharedEvent(e)).slice(-MEMORY_TIMELINE_ENTRY_CAP));
         // Give the Shared Events tab its own window so a busy chat/photo timeline
         // cannot crowd out recent Life experiences or Photo Wall co-creations.
         setSharedEvents(sharedEvents.slice(-MEMORY_TIMELINE_ENTRY_CAP));
@@ -717,7 +721,13 @@ export function MemoryBankPage({
     if (view === "detail" && selectedChar) {
         return (
             <div className="flex flex-col absolute inset-0 overflow-hidden" style={{ padding: "0 16px" }}>
-                {/* Content */}
+                {favoritesId === selectedChar.id && (
+                    <FavoritesPage characterId={selectedChar.id} onBack={() => setFavoritesId(null)} />
+                )}
+                <button type="button" className="flex items-center justify-between py-3 text-sm"
+                    onClick={() => setFavoritesId(selectedChar.id)}>
+                    消息收藏 / 拾句 <ChevronRight size={15} strokeWidth={1.4} />
+                </button>
                 <div className="memory-detail-scroll flex-1 overflow-y-auto flex flex-col gap-2 min-h-0">
                     <MemoryDetailBoundary>
                     {loading ? (
@@ -725,7 +735,9 @@ export function MemoryBankPage({
                             加载中...
                         </p>
                     ) : activeTab === "short" ? (
-                        /* ── Short-term: card view ── */
+                        suppressNativeSummaries() ? (
+                            <p className="text-center ts-14 mt-10 text-secondary">EbbingFlow 已停用自带短期切片，最近聊天消息仍会保留。</p>
+                        ) :
                         <>
                             <MemoryTimeline
                                 events={shortTermEvents}

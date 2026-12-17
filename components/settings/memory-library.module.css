@@ -1,0 +1,16 @@
+.library {color:#edf3ff;background:radial-gradient(ellipse 110% 340px at 85% 0,#273b52,transparent),#10131e;padding:18px 16px 36px;min-height:100%;font-size:14px;color-scheme:dark}
+.library header,.library nav,.library label,.library footer,.library button {display:flex;align-items:center;gap:8px}
+.library header {justify-content:space-between;margin-bottom:18px}
+.library strong {font-size:16px}
+.library button {justify-content:center;background:#b4c6ff10;border:1px solid #ccdfff18;color:#c9e6ff;padding:10px 12px;border-radius:13px;min-height:40px}
+.library button:disabled {opacity:.45}
+.library nav button {flex:1}
+.library button[aria-pressed=true] {background:#9fdfdd;color:#142637;box-shadow:0 4px 24px #9fdfdd17}
+.library label,.library textarea {background:#090e19aa;color:inherit;border:1px solid #deefff26;padding:12px;border-radius:14px;width:100%;margin:16px 0 10px}
+.library input {color:inherit;border:none;outline:none;background:transparent;min-width:0;flex:1;font-size:16px}
+.library small {font-size:12px;color:#a8bacf;line-height:1.65}
+.library article {border:1px solid #bddbff1e;border-radius:20px;background:linear-gradient(130deg,#20293a,#181d2b);padding:16px;margin:14px 0;box-shadow:0 8px 26px #0508162b}
+.library article small {color:#94d6d0;font-variant-numeric:tabular-nums}
+.library p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;margin:10px 0}
+.library footer {justify-content:flex-end}
+.library div[role=status] {margin:16px 0;color:#edc9b8}

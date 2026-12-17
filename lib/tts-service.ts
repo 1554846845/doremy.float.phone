@@ -474,6 +474,8 @@ function silentWavUrl(): string {
  * Safe to call repeatedly.
  */
 export function unlockAudioPlayback(): void {
+    // Android shell already allows gesture-free media. Silent WebView playback can take music focus.
+    if (typeof window !== "undefined" && (window as Window & { AndroidShell?: { nativeMusic?: unknown } }).AndroidShell?.nativeMusic) return;
     if (typeof window === "undefined") return;
 
     // Primary path: resume the Web Audio context within the gesture. Once

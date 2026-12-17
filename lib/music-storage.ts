@@ -7,8 +7,10 @@ export type MusicTrack = {
     title: string;
     artist: string;
     album?: string;
+    genre?: string;
     duration: number;        // seconds
     coverUrl?: string;       // data URL or blob URL
+    officialTranslations?: Record<string, string>;
     lyrics?: string;         // LRC format or plain text
     liked: boolean;
     addedAt: string;         // ISO timestamp

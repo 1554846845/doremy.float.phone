@@ -9,11 +9,15 @@ import { syncLifeScheduleSnapshot } from "@/lib/life/life-schedule-cloud";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { storeMediaBase64 } from "@/lib/media-cache-storage";
+import { changeFavorite, favoritesFor, syncFavorites } from "@/lib/message-favorites-store";
+import { canCollect } from "@/lib/message-favorites";
 import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, getSystemInstructionDisplayContent, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, resolveChatBackgroundImage, resolveChatUserAvatar, resolveSessionCharacterId } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import { materializeChatFileParts } from "@/lib/chat-file/materialize";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
+import { paint } from "@/lib/pencil";
+import { DuetDrawingApp } from "@/components/duet-drawing-app";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
 import { filterDuplicateFocusDirectiveParts } from "@/lib/focus-directive-dedupe";
 import { isKnownStickerLabel } from "@/lib/sticker-data";
@@ -1386,6 +1390,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     const [richModal, setRichModal] = useState<RichModalKind | null>(null);
     const [transferTarget, setTransferTarget] = useState<Character | null>(null);
     // Media detail modal (red packet / transfer detail view)
+    const [boardRef, setBoardRef] = useState("");
     const [mediaDetailMsg, setMediaDetailMsg] = useState<ChatMessage | null>(null);
     // Quote reply
     const [quotingMessage, setQuotingMessage] = useState<ChatMessage | null>(null);
@@ -3031,7 +3036,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         draft: AssistantMessageDraft,
         guard?: GenerationRunGuard,
     ): AssistantMessageDraft => {
-        if (draft.mediaType === "tool_notice" || part.mediaType !== "image") return draft;
+        if (part.mediaUrl || draft.mediaType === "tool_notice" || part.mediaType !== "image") return draft;
 
         const description = part.mediaData?.label?.trim();
         if (!description) return draft;
@@ -3119,12 +3124,21 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
     ): Promise<{ hasVisible: boolean; stateValues: StateValue[]; triggerCall?: "voice" | "video"; hasDecline?: boolean }> => {
         throwIfGenerationStopped(options);
         const responseBatchId = options?.responseBatchId || createResponseBatchId();
+        let imagePart: ParsedMessagePart | undefined;
+        const pencil = !session.isGroup && aiResponseText.match(/<pencil>([\s\S]*?)<\/pencil>/i);
+        if (pencil) {
+            aiResponseText = aiResponseText.replace(pencil[0], "").trim();
+            try { imagePart = await paint(pencil[1], undefined, options?.signal); }
+            catch (error) { showChatToast(error instanceof Error ? error.message : "绘图失败"); }
+            throwIfGenerationStopped(options);
+        }
         const rawResponseText = options?.rawResponseText ?? aiResponseText;
         const previousState = session.isGroup
             ? getLatestStateValues(session.id)
             : getLatestCharacterStateValues(resolveSessionCharacterId(session) || "");
 
         const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue, characterRemarkForUser } = parseAIResponse(aiResponseText, previousState);
+        if (imagePart) rawParts.push(imagePart);
         if (!session.isGroup && characterRemarkForUser) {
             const normalizedRemark = characterRemarkForUser.replace(/[\r\n]/g, " ").trim().slice(0, 20);
             if (normalizedRemark) {
@@ -3639,7 +3653,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
                                 streamParseFrameRef.current = 0;
                                 if (!isCurrentGeneration()) return;
-                                setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
+                                setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current.split(/<pencil>|\[拾句[:：]/i)[0], { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
                             });
                         },
                         onTextPart: () => {
@@ -4196,7 +4210,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 let pendingReasoning: string | undefined;
 
                 const result = await generateChatCompletion(session, latestMessages, {
-                    appTags: theaterMode ? ["chat"] : ["chat", "text"],
+                    appTags: theaterMode ? ["chat"] : ["chat", "text","pencil-case"],
                     signal: generationRun.controller.signal,
                 }, {
                     onReasoning: (t) => { pendingReasoning = t; },
@@ -4208,7 +4222,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
                             streamParseFrameRef.current = 0;
                             if (!isCurrentGeneration()) return;
-                            setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current, { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
+                            setStreamPreview({ texts: splitStreamPreviewSegments(cleanStreamText(streamAccumRef.current.split(/<pencil>|\[拾句[:：]/i)[0], { stripXmlTags: streamPreviewTagConfig.online, stripLiterals: streamPreviewTagConfig.stripTexts })) });
                         });
                     },
                     onTextPart: async (text, _senderInfo, options) => {
@@ -5516,9 +5530,26 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
         showChatToast(marking ? "已标记为通话开头" : "已取消通话开头标记");
     }, [session.id, syncMessagesFromStorage]);
 
-    /** Reusable context menu for user/assistant bubbles */
+    const favoriteCharacter = useMemo(() => session.isGroup ? "" : resolveSessionCharacterId(session) || "",
+        [session.id, session.characterId, session.contactId, session.isGroup, character]);
+    useEffect(() => {
+        if (!favoriteCharacter || !isActive) return;
+        const refresh = () => { void syncFavorites(favoriteCharacter); };
+        refresh();
+        window.addEventListener("active-account-changed", refresh);
+        window.addEventListener("online", refresh);
+        window.addEventListener("focus", refresh);
+        return () => {
+            window.removeEventListener("active-account-changed", refresh);
+            window.removeEventListener("online", refresh);
+            window.removeEventListener("focus", refresh);
+        };
+    }, [favoriteCharacter, isActive]);
+
     const renderBubbleContextMenu = (m: ChatMessage, options?: { allowMultiSelect?: boolean }) => {
         const storedMessageId = getStoredActionMessageId(m);
+        const collected = favoriteCharacter && favoritesFor(favoriteCharacter).some(row =>
+            row.sessionId === session.id && row.messageId === storedMessageId && row.collector === "user");
         const menu = (
             <div
                 onPointerDown={e => e.stopPropagation()}
@@ -5565,7 +5596,14 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                         {m.mediaData?.callEndMarker ? "取消通话结尾" : "设为通话结尾"}
                     </button>
                 </div>
-                <div className="flex">
+                <div className={favoriteCharacter && m.role === "assistant" ? "flex max-w-[94vw] flex-wrap justify-center gap-y-1" : "flex"}>
+                    {favoriteCharacter && m.role === "assistant" && canCollect(m) && !isTransientMessage(m) && (
+                        <button className="ctx-menu-btn" onClick={() => {
+                            const ok = changeFavorite(favoriteCharacter, session.id, storedMessageId, "user", !!collected);
+                            setActiveMessageId(null);
+                            showChatToast(ok ? (collected ? "已取消收藏" : "已收入拾句") : "未找到可收藏的原消息");
+                        }}>{collected ? "取消收藏" : "收藏"}</button>
+                    )}
                     <button onClick={() => { setQuotingMessage(m); setActiveMessageId(null); }} className="ctx-menu-btn">引用</button>
                     {options?.allowMultiSelect !== false && (
                         <button onClick={() => startMultiSelectFromMessage(m)} className="ctx-menu-btn">多选</button>
@@ -6216,6 +6254,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
 
     return (
         <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(showSettings ? { "data-settings-open": "" } : {})}>
+            {boardRef && <DuetDrawingApp initialRef={boardRef} initialCharacter={resolveSessionCharacterId(session) || ""} onNotice={showChatToast} onBack={()=>{setBoardRef("");applyStoredMessageWindow(loadChatMessages(session.id))}}/>}
             {/* CSS priority: session > global chat info > homepage appearance CSS. */}
             {globalChatCSS && (
                 <SessionCustomCSS css={globalChatCSS} scope={`.session-${session.id}`} />
@@ -6889,6 +6928,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                             {/* Message Actions Popup */}
                                             {activeMessageId === msg.id && renderBubbleContextMenu(msg)}
 
+                                            {renderMsg.mediaType==="image" && renderMsg.mediaUrl && !session.isGroup && <button style={{display:"block",fontSize:12,padding:"8px 12px",borderRadius:16,background:"#829bbc28"}} onClick={e=>{e.stopPropagation();setBoardRef(renderMsg.mediaUrl!)}}>铺入双人画板 ↗</button>}
                                             <MessageBubble
                                                 msg={renderMsg}
                                                 displayContent={msg.displayProjected ? undefined : bubbleDisplayContent}

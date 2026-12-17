@@ -22,6 +22,7 @@ function resolveDistDir() {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   typedRoutes: true,
+  ...(process.env.PHONE_BUILD_CPUS === "1" ? { experimental: { cpus: 1 } } : {}),
   outputFileTracingRoot: projectRoot,
   distDir: resolveDistDir(),
   eslint: {

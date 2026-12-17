@@ -3,7 +3,6 @@ import { loadChatSessions, resolveSessionCharacterId, pushChatMessage } from "..
 import { getInternalCapability } from "../internal-capability-storage";
 import { LISTEN_CAPABILITY_ID } from "./definitions";
 import { listCharacterMusic, listenDb, assertAccount } from "./storage";
-import { getListenSnapshot } from "./runtime";
 import { recommendKugou } from "./kugou";
 import { scopeKey, type ListenScope } from "./core";
 export async function heartbeatMusicChoices(scope: ListenScope): Promise<MusicTrack[]> {
@@ -11,8 +10,7 @@ export async function heartbeatMusicChoices(scope: ListenScope): Promise<MusicTr
     assertAccount(scope.accountId);
     const local = (await listCharacterMusic(scope)).map(row => row.track);
     const recommended = await listenDb.recommendations.get(scopeKey(scope));
-    const current = getListenSnapshot(scope.characterId)?.track;
-    const tracks = [...(current ? [current] : []), ...local, ...(recommended && Date.now() - recommended.at < 86400000 ? recommended.tracks : [])];
+    const tracks = [...local, ...(recommended && Date.now() - recommended.at < 86400000 ? recommended.tracks : [])];
     const seen = new Set<string>();
     return tracks.filter(t => { if (!t.kugou || seen.has(t.id)) return false; seen.add(t.id); return true; }).slice(0, 20);
   } catch { return []; }

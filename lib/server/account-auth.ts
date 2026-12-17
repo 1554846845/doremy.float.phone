@@ -6,6 +6,12 @@ import { encodeSupabaseFilter, supabaseRestFetch } from "./supabase-rest";
 
 export const ACCOUNT_SESSION_COOKIE = SHARED_ACCOUNT_SESSION_COOKIE;
 export const ACCOUNT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+export function secureAccountCookie(request: Request) {
+  const host = request.headers.get("host");
+  const protocol = request.headers.get("x-forwarded-proto") || new URL(request.url).protocol.slice(0, -1);
+  if ((host === "47.242.170.178" || host === "47.242.170.178:80") && protocol === "http") return false;
+  return process.env.NODE_ENV === "production";
+}
 const PASSWORD_HASH_VERSION = "pbkdf2_sha256";
 const PASSWORD_HASH_ITERATIONS = 210000;
 const PASSWORD_KEY_LENGTH = 32;

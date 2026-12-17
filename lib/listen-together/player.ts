@@ -1,13 +1,14 @@
 "use client";
+import { uuid } from "@/lib/uuid";
 import { useEffect, type RefObject } from "react";
 import { syncListenHistory, syncOfficialListening, syncListenCollections } from "./kugou";
 import type { MusicTrack } from "../music-storage";
 import { notifyHeartbeatEvent } from "../heartbeat/events";
 import { scopeKey, type ListenScope } from "./core";
 import { assertAccount, claimLease, releaseLease, loadListenSettings, recordListenTick, finishOfficialListening, listenDb, LISTEN_UPDATED } from "./storage";
-import { currentListenNote, getListenSnapshot, updateListenSnapshot, buildListenContext } from "./runtime";
+import { currentListenNote, getListenSnapshot, updateListenSnapshot } from "./runtime";
 
-let playerOwner = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `player-${Math.random()}`;
+let playerOwner = uuid();
 let ownedAccount = "";
 let webAccount = "";
 let releaseWebLock: (() => void) | null = null;
@@ -32,7 +33,7 @@ export function releaseListenPlayer(): void {
   ++playerEpoch;
   const account = ownedAccount; const owner = playerOwner;
   ownedAccount = ""; webAccount = ""; releaseWebLock?.(); releaseWebLock = null;
-  playerOwner = crypto.randomUUID();
+  playerOwner = uuid();
   if (account) void releaseLease(`player:${account}`, owner).catch(() => undefined);
 }
 export async function claimListenPlayer(scope: ListenScope, signal?: AbortSignal): Promise<void> {
@@ -67,7 +68,7 @@ async function claimPlayer(scope: ListenScope, signal?: AbortSignal): Promise<vo
     throw error;
   }
 }
-export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, track: MusicTrack | null, playing: boolean, seconds: number, duration: number, stop: () => void): void {
+export function useListenRuntime(audioRef: RefObject<import("../native-music").MusicAudio | null>, track: MusicTrack | null, playing: boolean, seconds: number, duration: number, stop: () => void): void {
   useEffect(() => {
     const scope = track?.listenScope;
     if (!track?.kugou || !scope) { updateListenSnapshot(null); return; }
@@ -107,7 +108,7 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
         const elapsed = now - last; const advanced = position - media; last = now; media = position;
         if (!audio.paused) {
           const tickOwner = playerOwner;
-          if (!await claimLease(`player:${scope.accountId}`, tickOwner, 12000)) { if (!disposed) { stop(); updateListenSnapshot(null); } return; }
+          if (!await claimLease(`player:${scope.accountId}`, tickOwner, 12000)) { if (!disposed && tickOwner === playerOwner) { audio.pause(); releaseListenPlayer(); updateListenSnapshot(null); } return; }
           if (disposed || !valid()) return;
           const cfg = await loadListenSettings(scope.accountId);
           if (cfg.characterId !== scope.characterId) { stop(); return; }
@@ -127,31 +128,30 @@ export function useListenRuntime(audioRef: RefObject<HTMLAudioElement | null>, t
               await listenDb.markers.put({ id: `section:${id}`, at: now }); return true;
             });
             if (reserved && valid() && !disposed) { seen.add(`${section.kind}:${section.at}`); lastSection = now;
-              notifyHeartbeatEvent({ id: `listen:${id}:${now}`, kind: "music", characterId: scope.characterId, reason: `${section.kind === "chorus" ? "副歌" : "间奏"}节点；可自然冒泡一句，也可静默。${buildListenContext(scope.characterId)}` }); }
+              notifyHeartbeatEvent({ id: `listen:${id}:${now}`, kind: "music", characterId: scope.characterId, reason: `${section.kind === "chorus" ? "副歌" : "间奏"}节点；可自然冒泡一句，也可静默。` }); }
           }
         } else if (ownedAccount === scope.accountId) releaseListenPlayer();
-      } catch { if (!disposed && track?.kugou) { audioRef.current?.pause(); updateListenSnapshot(null); } }
+      } catch { /* Retry telemetry on the next tick. Explicit ownership conflicts still stop playback above. */ }
       finally { busy = false; }
     };
-    let runId = crypto.randomUUID();
+    let runId = uuid();
     const finish = (completed: boolean) => {
       if (!scope || !valid()) return;
       const session = runId;
       void sampling.then(() => finishOfficialListening(scope, session, completed)).then(() => syncOfficialListening(scope)).catch(() => undefined);
     };
     const audio = audioRef.current;
-    const ended = () => { finish(true); runId = crypto.randomUUID(); counted = false; };
+    const ended = () => { finish(true); runId = uuid(); counted = false; };
     const paused = () => { if (scope && valid()) void syncOfficialListening(scope).catch(() => undefined); };
     audio?.addEventListener("ended", ended);
     audio?.addEventListener("pause", paused);
     const onVisibility = () => {
-      // Without a lifetime Web Lock, a suspended tab cannot retain an expiring lease safely.
-      if (document.hidden && !navigator.locks?.request && track?.kugou) { audioRef.current?.pause(); releaseListenPlayer(); updateListenSnapshot(null); }
+      if (!document.hidden) sampling = run();
     };
     const timer = setInterval(() => { sampling = run(); }, 1000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("active-account-changed", reset); window.addEventListener("storage", reset); window.addEventListener(LISTEN_UPDATED, refresh);
-    return () => { disposed = true; finish(false); audio?.removeEventListener("ended", ended); audio?.removeEventListener("pause", paused); sync(); clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
+    return () => { disposed = true; updateListenSnapshot(null); finish(false); audio?.removeEventListener("ended", ended); audio?.removeEventListener("pause", paused); sync(); clearInterval(timer); clearInterval(syncTimer); window.removeEventListener("online", sync); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("active-account-changed", reset); window.removeEventListener("storage", reset); window.removeEventListener(LISTEN_UPDATED, refresh); };
   }, [audioRef, track, stop]);
 }
 
@@ -159,5 +159,5 @@ export async function recordListenLoop(track: MusicTrack): Promise<void> {
   if (!track.kugou || !track.listenScope) return;
   const cfg = await loadListenSettings(track.listenScope.accountId);
   if (!cfg.together || cfg.characterId !== track.listenScope.characterId) return;
-  await recordListenTick({ scope: track.listenScope, track, owner: playerOwner, tick: `loop:${crypto.randomUUID()}`, start: Date.now(), end: Date.now(), play: false, loop: true });
+  await recordListenTick({ scope: track.listenScope, track, owner: playerOwner, tick: `loop:${uuid()}`, start: Date.now(), end: Date.now(), play: false, loop: true });
 }

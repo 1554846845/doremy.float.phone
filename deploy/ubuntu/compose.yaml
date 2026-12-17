@@ -1,0 +1,42 @@
+services:
+  web:
+    image: phone-local-web:current
+    build:
+      context: ../..
+      dockerfile: deploy/ubuntu/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - /var/lib/phone-stack/web:/phone/data
+  heartbeat:
+    image: phone-local-web:current
+    network_mode: host
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /phone
+    command: ["node","--env-file=/run/phone.env","server/heartbeat-daemon/server.mjs"]
+    environment:
+      SITE_URL: ${PHONE_SITE}
+      ALLOWED_ORIGINS: ${PHONE_SITE}
+      HOST: 127.0.0.1
+      PORT: "3000"
+      DATA_FILE: /state/heartbeat.json
+    volumes:
+      - ../../server/heartbeat-daemon:/phone/server/heartbeat-daemon:ro
+      - ../../workers/proactive:/phone/workers/proactive:ro
+      - ../../lib/heartbeat:/phone/lib/heartbeat:ro
+      - /var/lib/phone-stack/heartbeat:/state
+      - /etc/phone-stack/heartbeat.env:/run/phone.env:ro
+  gateway:
+    image: caddy:2.11.9-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      PHONE_SITE: ${PHONE_SITE}
+      PHONE_HASH: ${PHONE_HASH}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/lib/phone-stack/caddy:/data
+    depends_on:
+      - web
+      - heartbeat

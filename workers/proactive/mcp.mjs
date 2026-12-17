@@ -4,9 +4,10 @@ export async function callReadTool(env, name, args) {
   if (name !== null && !allowed.includes(name)) throw new Error("MCP tool is not allowlisted");
   const url = new URL(env.MCP_URL);
   if (url.protocol !== "https:" || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(url.hostname)) throw new Error("MCP requires a public HTTPS endpoint");
+  const deadline = AbortSignal.timeout(name === "get_feed_detail" ? 150000 : name === "list_notifications" ? 90000 : 45000);
   let session = "";
   async function rpc(method, params, id) {
-    const r = await fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(45000), headers: {
+    const r = await fetch(url, { method: "POST", redirect: "manual", signal: deadline, headers: {
       "Content-Type": "application/json", Accept: "application/json, text/event-stream",
       "MCP-Protocol-Version": "2024-11-05",
       ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}),
@@ -18,7 +19,7 @@ export async function callReadTool(env, name, args) {
     // Bound streaming responses: an SSE server may keep the connection open forever.
     const reader = r.body.getReader(); const decoder = new TextDecoder(); let text = "";
     try {
-      while (text.length < 100000) {
+      while (text.length < (name === "get_feed_detail" && env.rawNotifications ? 4000000 : 512000)) {
         const part = await reader.read();
         if (part.done) break;
         text += decoder.decode(part.value, { stream: true });
@@ -41,6 +42,7 @@ export async function callReadTool(env, name, args) {
     }
     const result = await rpc("tools/call", { name, arguments: args || {} }, 2);
     if (result.error || result.result?.isError) throw new Error("MCP tool failed");
+    if (env.rawNotifications) return result.result;
     return JSON.stringify(result.result).slice(0, 12000);
   } finally {
     if (session) await fetch(url, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(3000), headers: { "Mcp-Session-Id": session, ...(env.MCP_TOKEN ? { Authorization: `Bearer ${env.MCP_TOKEN}` } : {}) } }).catch(() => {});

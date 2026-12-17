@@ -1,4 +1,5 @@
 // lib/memory-summarizer.ts
+import { loadEbb } from "./ebbingflow";
 // Auto-summarization engine: summarizes short-term events into long-term memories.
 // Trigger: every N events (configurable). Short-term events are NOT deleted after summarization.
 
@@ -55,7 +56,7 @@ export async function maybeRunSummarization(
     memoryWrites?: { writeLongTermMemory?: boolean; writeCoreMemory?: boolean },
 ): Promise<void> {
     const config = loadMemoryConfig();
-    if (!config.autoSummarizeEnabled) return;
+    if (!config.autoSummarizeEnabled || loadEbb().disableSummary) return;
 
     const counter = getEventCounter(characterId);
     if (counter < config.summarizationEventInterval) return;

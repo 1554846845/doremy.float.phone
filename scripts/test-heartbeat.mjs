@@ -11,6 +11,7 @@ class Clock extends Date {
 }
 class CustomEvent extends Event { constructor(type, options = {}) { super(type); this.detail = options.detail; } }
 function moduleFrom(file, mocks = {}, globals = {}, suffix = "") {
+  mocks = { "@/lib/uuid": { uuid: randomUUID }, ...mocks };
   const module = { exports: {} };
   const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
@@ -180,8 +181,11 @@ function harness(shared = {}) {
   const sessions = characters.map(c => ({ id: `session-${c.id}`, characterId: c.id, updatedAt: new Date(now - 600000).toISOString() }));
   ctx.states.set(stateKey(ctx.account, "a"), { ...core.initialState("a", now - 3600000), drives: { ...core.values(20), care: 90 }, day: core.localDay(now) });
   const mocks = {
+    "../cloud-proactive-config": { loadCloudProactive: () => ({enabled:false}) },
     "../account-client": { loadActiveAccountId: () => ctx.account },
     "../character-storage": { loadCharacters: () => characters },
+    "../xiaohongshu-engine": {readXhsNote:async n=>{if(n.imageCleanedAt)throw Error("missing");return n;}},
+    "../xiaohongshu-memory": {recordXiaohongshuReplyEvent:x=>ctx.lastXhs=x,recordXiaohongshuCommentEvent:x=>ctx.lastXhs=x,upsertEvent:()=>{}},
     "../xiaohongshu-character-profile": xhsProfile,
     "../chat-storage": {
       CHAT_MESSAGE_PUSHED_EVENT: "chat-message-pushed", loadChatSessions: () => sessions,
@@ -380,6 +384,7 @@ console.log("Heartbeat: policy, scoped JSON storage, four gates, silence, action
   assert.equal(chatting.signal.aborted, true, "XHS incoming interaction takes highest turn priority");
   assert.equal(h.ctx.xhs.notes[0].comments.length, 2);
   assert.equal(h.ctx.xhs.notes[0].comments[1].replyToCommentId, "new-comment");
+  assert.equal(h.ctx.lastXhs.targetComment.text,"@小星 今天学了一点点");
   assert.equal(h.ctx.messages.length, 0, "XHS replies must stay on the note, not leak into private chat");
   assert.equal(state.spoken, 20); assert.equal(state.actions, 20);
   await h.urgent.replyToUrgentXhs(h.ctx.account, event, () => true, new Set());
@@ -394,4 +399,45 @@ console.log("Heartbeat: policy, scoped JSON storage, four gates, silence, action
   await h.urgent.replyToUrgentXhs(h.ctx.account, { ...event, id: "disabled" }, () => true, new Set());
   assert.equal(h.ctx.requests.length, 6, "manual master pause remains respected");
 }
+{
+  const h = harness();
+  const note = h.ctx.xhs.notes[0];
+  Object.assign(note,{source:"character",authorId:"a",authorName:"A",body:"正文".repeat(1300)+"结尾"});
+  note.comments.push({id:"guest",authorId:"guest",authorName:"路人",authorType:"npc",text:"好有意思"});
+  const event = {id:"guest-event",kind:"xhs",characterId:"a",noteId:note.id,commentId:"guest",reason:"路人评论",at:now};
+  h.ctx.result = '{"reply":"谢谢！"}';
+  await h.urgent.replyToUrgentXhs(h.ctx.account,event,()=>true,new Set());
+  assert.match(h.ctx.requests[0][2].ephemeralSystemNote,/结尾/);
+  assert.equal(h.ctx.lastXhs.targetComment.authorType,"npc");
+  const other=h.ctx.xhs.notes[1];
+  other.comments.push({id:"my-comment",authorType:"character",authorId:"a",authorName:"A",text:"原评论"},
+    {id:"other-guest",authorType:"npc",authorId:"guest",authorName:"路人",replyToCommentId:"my-comment",text:"同意"});
+  await h.urgent.replyToUrgentXhs(h.ctx.account,{...event,id:"response",noteId:other.id,commentId:"other-guest"},()=>true,new Set());
+  assert.equal(h.ctx.lastXhs.comment.replyToCommentId,"other-guest");
+  assert.match(h.ctx.requests[1][2].ephemeralSystemNote,/原评论/);
+}
 console.log("XHS urgent: highest priority, cooldown/quiet/daily bypass, scoped threaded reply, dedup and master pause passed.");
+
+// 只有同账号、同角色且确认发布的记录能进入私聊。重复同步必须幂等。
+{
+  const kv = new Map();
+  const memory = moduleFrom("lib/xiaohongshu-memory.ts",{
+    "./kv-db":{registerDynamicPrefix:()=>{},kvGet:key=>kv.get(key),kvSet:(key,value)=>kv.set(key,value)},
+    "./llm-prompt-assembler":{formatChatTimestamp:value=>value},
+  },{window:{}});
+  const cloud = moduleFrom("lib/heartbeat/cloud.ts",{
+    "../xiaohongshu-memory":memory,
+    "../account-client":{loadActiveAccountId:()=>"account-a"},
+    "../push-client":{},"./storage":{},"./xhs-urgent":{},
+  });
+  const receipt={account:"account-a",characterId:"a",key:"xhsReply:123",at:now,status:"sent",actor:"角色",
+    uid:"guest",name:"路人",title:"原帖标题",quote:"对方原话",content:"真实回复"};
+  const data={states:[],urgent:[],deliveries:[receipt,{...receipt,key:"x",account:"other"},
+    {...receipt,key:"y",status:"unknown"},{...receipt,key:"z",characterId:"b"}]};
+  for (let i=0;i<2;i++) await cloud.restore({account:"account-a",characters:["a"]},data);
+  const entries=memory.loadXiaohongshuProjectionEntries("a");
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].timestamp,new Date(now).toISOString());
+  assert.match(entries[0].content,/原帖标题.*路人.*对方原话.*真实回复/);
+  assert.equal(memory.loadXiaohongshuProjectionEntries("b").length,0);
+}

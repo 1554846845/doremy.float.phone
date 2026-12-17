@@ -1,3 +1,4 @@
+import { uuid } from "@/lib/uuid";
 import { kvGet, kvSetAsync, kvRemove, registerDynamicPrefix } from "./kv-db";
 import { loadActiveAccountId } from "./account-client";
 import { manageStudyTask, studyDay, type StudyRow } from "./study-plan";
@@ -21,7 +22,7 @@ export async function startStudyFocus(task: StudyRow, options: Partial<Pick<Stud
   const minutes = options.minutes ?? (task.expectedMinutes || 25);
   if (!Number.isFinite(minutes) || minutes < 1 || minutes > 720) throw new Error("自定义专注时间应为1～720分钟");
   const account = loadActiveAccountId();
-  const focus: StudyFocus = { id: crypto.randomUUID(), account, taskId: task.id, title: task.title, startedAt: Date.now(), minutes, mode: options.mode === "stopwatch" ? "stopwatch" : "countdown", category: task.category, color: task.color, characterId: options.characterId, characterName: options.characterName || task.noteAuthor || "", encouragement: options.encouragement ?? task.note };
+  const focus: StudyFocus = { id: uuid(), account, taskId: task.id, title: task.title, startedAt: Date.now(), minutes, mode: options.mode === "stopwatch" ? "stopwatch" : "countdown", category: task.category, color: task.color, characterId: options.characterId, characterName: options.characterName || task.noteAuthor || "", encouragement: options.encouragement ?? task.note };
   await kvSetAsync(key(account), JSON.stringify(focus)); changed(); return focus;
 }
 export async function changeStudyFocusMode(focus: StudyFocus, mode: StudyFocusMode, minutes = focus.minutes): Promise<StudyFocus> {

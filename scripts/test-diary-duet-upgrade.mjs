@@ -7,6 +7,7 @@ import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 import { randomUUID } from "node:crypto";
 
 function moduleFrom(file, mocks = {}, globals = {}) {
+  mocks = { "@/lib/uuid": { uuid: randomUUID }, ...mocks };
   const module = { exports: {} };
   const output = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   vm.runInNewContext(output, { module, exports: module.exports, require: id => { assert.ok(id in mocks, `Unexpected import ${id}`); return mocks[id]; }, console, Date, crypto: { randomUUID }, ...globals });

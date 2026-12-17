@@ -11,6 +11,7 @@ export function translationId(scope: ListenScope, track: MusicTrack): string {
   return JSON.stringify([scopeKey(scope), track.id, "zh-CN", (hash >>> 0).toString(16)]);
 }
 export async function translateMusicLyrics(scope: ListenScope, track: MusicTrack, signal?: AbortSignal): Promise<Record<string, string>> {
+  if (track.kugou) return track.officialTranslations || {};
   const original = track.lyrics || "";
   const texts = [...new Set(parseListenLyrics(original).map(line => line.text))];
   if (!texts.length) throw new Error("暂无可翻译的时间轴歌词");

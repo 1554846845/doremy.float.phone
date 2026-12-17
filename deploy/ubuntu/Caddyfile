@@ -1,0 +1,38 @@
+{
+	admin off
+}
+
+{$PHONE_SITE} {
+	encode gzip zstd
+
+	# Heartbeat has its own Bearer authentication.
+	handle_path /heartbeat/* {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -Cookie
+		}
+	}
+
+	handle {
+		basic_auth {
+			phone {$PHONE_HASH}
+		}
+		route {
+			@memory path /ebb/health /ebb/v1/chat/completions
+			handle @memory {
+				uri strip_prefix /ebb
+				reverse_proxy 127.0.0.1:8000 {
+					header_up -Cookie
+					header_up Authorization {http.request.header.X-Ebb-Authorization}
+					header_up -X-Ebb-Authorization
+					flush_interval -1
+				}
+			}
+			@otherMemory path /ebb /ebb/*
+			respond @otherMemory 404
+			reverse_proxy 127.0.0.1:3001 {
+				header_up -Authorization
+				flush_interval -1
+			}
+		}
+	}
+}

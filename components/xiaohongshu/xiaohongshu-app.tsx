@@ -73,7 +73,7 @@ import {
   recordXiaohongshuPostEvent,
   recordXiaohongshuReplyEvent,
 } from "@/lib/xiaohongshu-memory";
-import { resolveCharacterXiaohongshuDisplayName } from "@/lib/xiaohongshu-character-profile";
+import { isCharacterXiaohongshuMention, resolveCharacterXiaohongshuDisplayName } from "@/lib/xiaohongshu-character-profile";
 import type { ChatSharePayload } from "@/lib/chat-share";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import {
@@ -1645,6 +1645,12 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
     image.src = objectUrl;
   }
 
+  async function heartbeatOwnsReply(id: string) {
+    if (!loadChatSessions().some(s=>!s.isGroup && !s.isBlacklisted && resolveSessionCharacterId(s)===id)) return false;
+    const account = loadActiveAccountId();
+    return (await loadHeartbeatConfig(account)).enabled && (await loadHeartbeatRole(account,id)).enabled;
+  }
+
   async function handlePublish() {
     if (busy !== "idle" || (!draft.title.trim() && !draft.body.trim())) return;
     setBusy("publish");
@@ -1662,7 +1668,10 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
 
       setBusy("npc-reaction");
       const npcReaction = await generateXiaohongshuNpcReactionForUserPost(userNote, current.settings);
-      const npcApplied = applyNpcReaction(userNote, npcReaction);
+      current = loadXiaohongshuState();
+      const published = current.notes.find(n=>n.id===userNote.id);
+      if (!published) return;
+      const npcApplied = applyNpcReaction(published, npcReaction);
       const npcFollowerAccounts = npcReaction.followerNames.map(makeNpcAccount);
       let nextAfterNpc: XiaohongshuState = {
         ...current,
@@ -1678,9 +1687,13 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
         if (Math.random() * 100 > current.settings.sendToCharacterProbability) continue;
         const character = characters.find(item => item.id === characterId);
         if (!character) continue;
-        const latestNote = current.notes.find(note => note.id === userNote.id) ?? userNote;
+        current = loadXiaohongshuState();
+        const latestNote = current.notes.find(note => note.id === userNote.id);
+        if (!latestNote) return;
+        if (isCharacterXiaohongshuMention(latestNote.title+"\n"+latestNote.body,character,current.socialGraph.following) && await heartbeatOwnsReply(characterId)) continue;
         const reaction = await generateXiaohongshuCharacterReactionToUserPost(characterId, latestNote, current.settings);
-        if (!reaction?.comment.trim()) continue;
+        current = loadXiaohongshuState();
+        if (!reaction?.comment.trim() || JSON.stringify(current.notes.find(n=>n.id===latestNote.id))!==JSON.stringify(latestNote)) continue;
         const applied = applyCharacterReaction(latestNote, character, reaction);
         const addedComment = findAddedCharacterComment(latestNote, applied.note, character);
         let nextAfterCharacter: XiaohongshuState = {
@@ -1869,19 +1882,20 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
     setBusy(mentionCharacter ? "mention-reply" : "comment-reply");
     clearErrorState();
     try {
+      current = loadXiaohongshuState();
       let latestNote = current.notes.find(note => note.id === selectedNote.id);
       if (!latestNote) return;
       // The heartbeat owns incoming character interactions when enabled; avoid a second
       // UI-generated reply racing its threaded response or overwriting fresh comments.
       const recipientId = mentionCharacter?.id || (target?.authorType === "character" ? target.authorId : latestNote.source === "character" ? latestNote.authorId : "");
-      if (recipientId && typeof navigator.locks?.request === "function" && loadChatSessions().some(s => !s.isGroup && !s.isBlacklisted && resolveSessionCharacterId(s) === recipientId)) {
-        const accountId = loadActiveAccountId();
-        try {
-          if ((await loadHeartbeatConfig(accountId)).enabled && (await loadHeartbeatRole(accountId, recipientId)).enabled) return;
-        } catch { /* Fall back to the established UI reply pipeline if settings cannot be read. */ }
-      }
+      if (recipientId && await heartbeatOwnsReply(recipientId)) return;
+      const stillCurrent = () => {
+        current = loadXiaohongshuState();
+        return JSON.stringify(current.notes.find(n=>n.id===selectedNote.id))===JSON.stringify(latestNote);
+      };
       if (mentionCharacter) {
         const reaction = await generateXiaohongshuCharacterMentionReply(mentionCharacter.id, latestNote, userComment, target, current.settings);
+        if (!stillCurrent()) return;
         if (!reaction) {
           onNotice?.("该角色暂时没有可用的小红书回复配置");
           return;
@@ -1918,6 +1932,7 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
       if (character) {
         try {
           const reaction = await generateXiaohongshuCharacterReplyToUserComment(character.id, latestNote, userComment, target, current.settings);
+          if (!stillCurrent()) return;
           if (reaction?.comment.trim()) {
             const applied = applyCharacterCommentReply(latestNote, character, reaction, userComment.id);
             const addedComment = findAddedCharacterComment(latestNote, applied.note, character);
@@ -1945,6 +1960,9 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
         }
       }
       const npcReply = await generateXiaohongshuNpcReplyToUserComment(latestNote, userComment, current.settings, target);
+      current = loadXiaohongshuState();
+      latestNote = current.notes.find(n=>n.id===selectedNote.id);
+      if (!latestNote?.comments.some(c=>c.id===userComment.id)) return;
       const npcApplied = applyNpcCommentReply(latestNote, npcReply, userComment.id);
       current = saveXiaohongshuState({
         ...current,

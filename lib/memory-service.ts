@@ -1,6 +1,7 @@
 // lib/memory-service.ts
 // High-level memory orchestration: retrieve long-term memories for prompt injection.
 
+import { suppressNativeSummaries } from "./ebbingflow";
 import type { MemoryConfig, MemoryEntry } from "./memory-types";
 import { loadMemoryEntriesByType } from "./memory-storage";
 import { resolveAuxiliaryApiConfig } from "./settings-storage";
@@ -31,7 +32,11 @@ export async function retrieveMemoriesForPrompt(
     currentContext: string,
     config: MemoryConfig
 ): Promise<MemoryEntry[]> {
-    const allLongTermEntries = await loadMemoryEntriesByType(characterId, "long_term");
+    const stored = await loadMemoryEntriesByType(characterId, "long_term");
+    // Filter before ranking so summaries cannot displace hand-written memories.
+    const allLongTermEntries = suppressNativeSummaries()
+        ? stored.filter(entry => entry.metadata?.summarizedEvents == null && !/^mem_lt_[0-9]+_/.test(entry.id))
+        : stored;
     const longTermEntries = config.includeGameMemories === true
         ? allLongTermEntries
         : allLongTermEntries.filter(entry => !isGameChannelMemory(entry));

@@ -102,8 +102,9 @@ function saveEvents(characterId: string, events: XiaohongshuProjectionEntry[]): 
   saveEventsByKey(storageKey(characterId), events);
 }
 
-function upsertEvent(characterId: string, entry: XiaohongshuProjectionEntry): void {
+export function upsertEvent(characterId: string, entry: XiaohongshuProjectionEntry): void {
   const events = loadEvents(characterId);
+  if (events.some(item => item.id === entry.id && item.timestamp === entry.timestamp && item.content === entry.content)) return;
   const next = events.filter(item => item.id !== entry.id);
   next.push(entry);
   saveEvents(characterId, next);
@@ -157,7 +158,7 @@ export function recordXiaohongshuCommentEvent(input: RecordXiaohongshuCommentEve
     noteId: input.note.id,
     commentId: input.comment.id,
     timestamp,
-    content: `[小红书 ${time}] ${characterName}在小红书评论了${authorLabel}的笔记《${title}》，评论：“${body}”。点赞：${input.liked ? "是" : "否"}，收藏：${input.saved ? "是" : "否"}。`,
+    content: `[小红书 ${time}] ${characterName}在小红书评论了${authorLabel}的笔记《${title}》（原文：“${cleanEventText(input.note.body, 240)}”），评论：“${body}”。点赞：${input.liked ? "是" : "否"}，收藏：${input.saved ? "是" : "否"}。`,
   });
 }
 
@@ -168,9 +169,9 @@ export function recordXiaohongshuReplyEvent(input: RecordXiaohongshuReplyEventIn
   const characterName = cleanEventText(input.characterName, 80) || "角色";
   const targetLabel = input.targetComment
     ? formatAuthorLabel(input.targetComment.authorType, input.targetComment.authorName, "某人")
-    : formatAuthorLabel(undefined, input.comment.replyTo, "某人");
+    : formatAuthorLabel(input.note.source, input.comment.replyTo || input.note.authorName, "某人");
   const title = noteTitle(input.note);
-  const targetBody = cleanEventText(input.targetComment?.text, 360);
+  const targetBody = cleanEventText(input.targetComment?.text ?? input.note.body, 360);
   const body = cleanEventText(input.comment.text, 360);
 
   upsertEvent(input.characterId, {

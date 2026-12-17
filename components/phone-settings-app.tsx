@@ -14,6 +14,7 @@ import { WorldBookManager } from "./settings/worldbook-manager";
 import { RegexManager } from "./settings/regex-manager";
 import { DataManagement } from "./settings/data-management";
 import { CloudProactiveSettings } from "./settings/cloud-proactive-settings";
+import { EbbSettings } from "./settings/ebbingflow-settings";
 import { HeartbeatSettings } from "./settings/heartbeat-settings";
 import { PortableCenter } from "./settings/portable-center";
 import { ChatMemorySettings } from "./settings/chat-memory-settings";
@@ -65,6 +66,7 @@ type SubPage =
     | "regex"
     | "data"
     | "cloudProactive"
+    | "ebbingflow"
     | "heartbeat"
     | "portable"
     | "chatMemory"
@@ -87,6 +89,7 @@ type SubPage =
     | "about";
 
 const SETTINGS_MENU = [
+    { id: "ebbingflow", icon: Brain, label: "EbbingFlow 记忆引擎", desc: "语义回忆 / 自动总结 / 迁移", iconColor: BINDING_ACCENTS.memory, glass: "" },
     { id: "heartbeat", icon: Activity, label: "心跳自主唤醒", desc: "八项驱力 / 礼让闸门 / 后台留痕", iconColor: BINDING_ACCENTS.memory, glass: "" },
     { id: "cloudProactive", icon: MessageSquare, label: "后台主动联系", desc: "关掉网页也能聊天 / 小红书找话题", iconColor: BINDING_ACCENTS.api, glass: "" },
     { id: "api", icon: HardDrive, label: "API 设置", desc: "大模型接口", iconColor: BINDING_ACCENTS.api , glass: "api" },
@@ -337,6 +340,8 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                 return <DataManagement onNotice={onNotice} />;
             case "cloudProactive":
                 return <CloudProactiveSettings />;
+            case "ebbingflow":
+                return <EbbSettings />;
             case "heartbeat":
                 return <HeartbeatSettings />;
             case "portable":
@@ -536,7 +541,7 @@ export function PhoneSettingsApp({ onClose, onNotice }: SettingsPageProps) {
                             </div>
                             <div className="mt-[10px]">
                                 <CardGrid
-                                    items={SETTINGS_MENU.filter(item => ["heartbeat", "cloudProactive", "weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
+                                    items={SETTINGS_MENU.filter(item => ["ebbingflow", "heartbeat", "cloudProactive", "weixin", "toolbox", "callOverlay", "perception", "deviceAction", "systemCalendar", "screenshot", "widget"].includes(item.id)).map(makeCardItem)}
                                 />
                             </div>
                             <div className="mt-[10px]">

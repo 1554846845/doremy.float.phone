@@ -8,11 +8,11 @@ import { translateMusicLyrics } from "@/lib/listen-together/translation";
 export type LyricMode = "original" | "bilingual" | "chinese";
 const EMPTY_LINES: Record<string, string> = {};
 const preferenceKey = "ai_phone_lyric_mode_v1";
-function readMode(): LyricMode {
-  try { const value = localStorage.getItem(preferenceKey); return value === "bilingual" || value === "chinese" ? value : "original"; } catch { return "original"; }
+function readMode(): LyricMode | null {
+  try { const value = localStorage.getItem(preferenceKey); return value === "original" || value === "bilingual" || value === "chinese" ? value : null; } catch { return null; }
 }
 export function useLyricTranslation(track: MusicTrack | null) {
-  const [mode, setModeState] = useState<LyricMode>(readMode);
+  const [preference, setModeState] = useState<LyricMode | null>(readMode);
   const setMode = useCallback((value: LyricMode) => {
     setModeState(value);
     try { localStorage.setItem(preferenceKey, value); } catch { /* keep preference for this session */ }
@@ -26,7 +26,8 @@ export function useLyricTranslation(track: MusicTrack | null) {
   const [result, setResult] = useState<{ account: string; id: string; original: string; lines: Record<string, string> } | null>(null);
   const [status, setStatus] = useState("");
   const account = loadActiveAccountId();
-  const enabled = mode !== "original";
+  const mode = track?.kugou && !preference ? "bilingual" : preference || "original";
+  const enabled = mode !== "original" && !track?.kugou;
   useEffect(() => {
     if (!enabled || !track || !account) { setStatus(""); return; }
     const controller = new AbortController(); let alive = true;
@@ -40,6 +41,6 @@ export function useLyricTranslation(track: MusicTrack | null) {
     })().catch(error => { if (alive) setStatus(error instanceof Error ? error.message : "翻译失败，已保留原文"); });
     return () => { alive = false; controller.abort(); window.removeEventListener("active-account-changed", cancel); };
   }, [enabled, track, account]); // Same song's progress updates never translate again.
-  const lines = result?.account === account && result.id === track?.id && result.original === (track?.lyrics || "") ? result.lines : EMPTY_LINES;
+  const lines = track?.kugou ? track.officialTranslations || EMPTY_LINES : result?.account === account && result.id === track?.id && result.original === (track?.lyrics || "") ? result.lines : EMPTY_LINES;
   return useMemo(() => ({ mode, setMode, lines, status }), [mode, setMode, lines, status]);
 }

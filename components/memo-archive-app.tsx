@@ -1,5 +1,6 @@
 "use client";
 
+import { uuid } from "@/lib/uuid";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
@@ -137,7 +138,7 @@ export function MemoArchiveApp({ onClose, onNotice }: Props) {
     await refresh();
   };
   const duplicateNote = async (note: MemoNote) => {
-    const copy = await saveMemoNote(owner, { ...note, id: undefined, title: note.title + "（副本）", pinned: false, archived: false, folderId: note.folderId, todos: note.todos.map(todo => ({ ...todo, id: crypto.randomUUID(), done: false, completedAt: undefined })) });
+    const copy = await saveMemoNote(owner, { ...note, id: undefined, title: note.title + "（副本）", pinned: false, archived: false, folderId: note.folderId, todos: note.todos.map(todo => ({ ...todo, id: uuid(), done: false, completedAt: undefined })) });
     await refresh(); onNotice?.("已复制一份手记"); setSelectedId(copy.id);
   };
   const moveNote = async (note: MemoNote, folderId: string | null) => { await saveMemoNote(owner, { ...note, folderId }); await refresh(); };
@@ -285,7 +286,7 @@ export function MemoArchiveApp({ onClose, onNotice }: Props) {
       <div className={styles.editorTools}><input value={tags} onChange={event => setTags(event.target.value)} placeholder="关键词 · 用空格分开"/><select value={noteFolderId ?? ""} onChange={event => setNoteFolderId(event.target.value || null)}><option value="">未分类</option>{folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select><label><input type="checkbox" checked={pinned} onChange={event => setPinned(event.target.checked)}/> 置顶</label></div>
       <section className={styles.todoComposer}><div className={styles.sectionTitle}><strong>顺手记下要做的事</strong><small>{todos.filter(todo => !todo.done).length} 项未完成</small></div>
         {todos.map(todo => <label className={styles.todoLine} key={todo.id}><input type="checkbox" checked={todo.done} onChange={event => setTodos(current => current.map(item => item.id === todo.id ? { ...item, done: event.target.checked } : item))}/><span className={todo.done ? styles.doneText : ""}>{todo.text}</span><button onClick={() => setTodos(current => current.filter(item => item.id !== todo.id))} aria-label="移除待办"><X size={14}/></button></label>)}
-        <div className={styles.addTodo}><input value={todoText} onChange={event => setTodoText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && todoText.trim()) { setTodos(current => [...current, { id: crypto.randomUUID(), text: todoText.trim(), done: false, createdAt: Date.now() }].slice(0, 100)); setTodoText(""); } }} placeholder="添加一个待办"/><button onClick={() => { if (todoText.trim()) setTodos(current => [...current, { id: crypto.randomUUID(), text: todoText.trim(), done: false, createdAt: Date.now() }].slice(0, 100)); setTodoText(""); }}><Plus size={16}/></button></div>
+        <div className={styles.addTodo}><input value={todoText} onChange={event => setTodoText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && todoText.trim()) { setTodos(current => [...current, { id: uuid(), text: todoText.trim(), done: false, createdAt: Date.now() }].slice(0, 100)); setTodoText(""); } }} placeholder="添加一个待办"/><button onClick={() => { if (todoText.trim()) setTodos(current => [...current, { id: uuid(), text: todoText.trim(), done: false, createdAt: Date.now() }].slice(0, 100)); setTodoText(""); }}><Plus size={16}/></button></div>
       </section>
     </section> : selectedId && selected ? <article className={styles.detailPage}>
       <div className={styles.detailMeta}>{date(selected.createdAt)} · {selected.pinned ? "已置顶" : "一页手记"}</div>

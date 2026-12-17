@@ -1,4 +1,5 @@
 "use client";
+import { uuid } from "@/lib/uuid";
 import { useState } from "react";
 import type { DiaryEntry } from "@/lib/diary-entry-types";
 import { loadDiaryEntries, updateDiaryEntry } from "@/lib/diary-entry-storage";
@@ -13,7 +14,7 @@ export function DiaryAnnotations({ entry }: { entry: DiaryEntry }) {
   const append = (author: "user" | "character", content: string) => {
     const latest = loadDiaryEntries().find(row => row.id === entry.id);
     if (!latest) throw new Error("这篇日记已删除。");
-    const next = [...(latest.annotations || []), { id: crypto.randomUUID(), author, content, quote: quote.trim() || undefined, createdAt: new Date().toISOString() }];
+    const next = [...(latest.annotations || []), { id: uuid(), author, content, quote: quote.trim() || undefined, createdAt: new Date().toISOString() }];
     updateDiaryEntry(entry.id, { annotations: next });
     setItems(next);
     window.dispatchEvent(new Event("diary-entries-updated"));

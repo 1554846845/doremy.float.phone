@@ -1,3 +1,4 @@
+import { uuid } from "@/lib/uuid";
 import Dexie from "dexie";
 import { initialState, normalizeConfig, normalizeRole, DRIVES, type HeartbeatConfig, type HeartbeatState, type RoleConfig } from "./core";
 
@@ -32,7 +33,7 @@ const configChanged = (account: string) => {
   changed();
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event("heartbeat-config-changed"));
-  try { localStorage.setItem(`ai_phone_heartbeat_config:${encodeURIComponent(account)}`, crypto.randomUUID()); } catch { /* read-side locks remain fail-closed */ }
+  try { localStorage.setItem(`ai_phone_heartbeat_config:${encodeURIComponent(account)}`, uuid()); } catch { /* read-side locks remain fail-closed */ }
 };
 export async function loadHeartbeatConfig(account: string): Promise<HeartbeatConfig> {
   const row = await db.configs.get(key(account, ""));
@@ -89,7 +90,7 @@ export async function saveHeartbeatState(account: string, state: HeartbeatState)
 }
 export async function appendHeartbeatLog(account: string, characterId: string, status: HeartbeatLog["status"], reason: string, detail = ""): Promise<void> {
   const scope = key(account, characterId);
-  const entry: HeartbeatLog = { id: crypto.randomUUID(), accountId: account, characterId, at: Date.now(), status, reason: reason.slice(0, 500), detail: detail.slice(0, 1600) };
+  const entry: HeartbeatLog = { id: uuid(), accountId: account, characterId, at: Date.now(), status, reason: reason.slice(0, 500), detail: detail.slice(0, 1600) };
   pruneVolatileLogs(entry.at - LOG_RETENTION_MS);
   try { await db.transaction("rw", db.logs, async () => {
     await db.logs.where("at").below(entry.at - LOG_RETENTION_MS).delete();

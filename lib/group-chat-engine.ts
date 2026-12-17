@@ -67,6 +67,7 @@ import {
 import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
+import { recallEbb, recordEbb } from "./ebbingflow";
 import { maybeRunSummarization } from "./memory-summarizer";
 import { prepareShortTermContext, prepareGroupShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
@@ -281,6 +282,7 @@ function scheduleGroupMemorySummarization(
  * Shared prompt builder for group chat — used by both generate and preview.
  */
 export type GroupChatPromptBuildOptions = {
+    ebbDialogue?: boolean;
     appTags?: string[];
     excludeOfflineSessionId?: string;
     disableTools?: boolean;
@@ -457,6 +459,7 @@ async function buildGroupChatPromptMessages(
         userName,
     );
 
+    const recalled = options?.ebbDialogue ? await recallEbb(memberNames.join("、"), history) : "";
     const llmMessages = assembleGroupPromptPayload({
         members,
         history: promptHistory,
@@ -504,6 +507,7 @@ async function buildGroupChatPromptMessages(
             content: "本次自定义 APP AI 任务只输出严格 JSON。不要输出 Markdown 代码块、解释文字或聊天富媒体指令。",
         });
     }
+    if (recalled) llmMessages.push({ role: "system", content: recalled });
     appendEmptyGenerateGuardMessage(llmMessages, config, history);
 
     return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
@@ -800,6 +804,7 @@ export async function generateGroupChatCompletion(
     options?: GroupChatPromptBuildOptions & { signal?: AbortSignal; skipMemorySummarization?: boolean },
 ): Promise<{ characterId: string; characterName: string; responseText: string }[]> {
     const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, {
+        ebbDialogue: !options?.skipMemorySummarization,
         appTags: options?.appTags,
         disableTools: options?.disableTools,
         promptProfile: options?.promptProfile,
@@ -1081,6 +1086,7 @@ export async function generateGroupChatCompletion(
     }
 
     if (!options?.skipMemorySummarization) {
+        if (!options?.signal?.aborted) recordEbb(history, finalResults.map(r => ({ name: r.characterName, text: r.responseText })));
         scheduleGroupMemorySummarization(participantIds, chars, history, finalResults.length);
     }
 
@@ -1136,10 +1142,11 @@ export async function generateGroupOfflineChatCompletion(
     history: ChatMessage[],
     options?: { signal?: AbortSignal; onStreamDelta?: (delta: string) => void },
 ): Promise<GroupOfflineChatCompletionResult> {
-    const { llmMessages, config, preset, regexes } = await buildGroupChatPromptMessages(
+    const { llmMessages, config, preset, regexes, memberNames } = await buildGroupChatPromptMessages(
         session,
         history,
         {
+            ebbDialogue: true,
             appTags: ["group_chat", "offline"],
             excludeOfflineSessionId: session.id,
             disableTools: true,
@@ -1216,6 +1223,8 @@ export async function generateGroupOfflineChatCompletion(
         }
     }
 
+    if (!options?.signal?.aborted)
+        recordEbb(history, [{ name: "群聊（" + memberNames.join("、") + "）", text: parsed.content }]);
     return {
         ...parsed,
         // 标签解析开启时补 thinking/thinkingTag（供离线记录展示）；关闭时保持 undefined，思维链走 reasoning（模型原生）

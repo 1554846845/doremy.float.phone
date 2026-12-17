@@ -18,3 +18,31 @@ export function readKugouLyrics(value: unknown): string {
   }
   return "";
 }
+
+// Kugou KRC stores translation rows in the same order as the timed originals.
+export function readOfficialKrc(result: unknown) {
+  const data = result as { decodeContent?: string; data?: { decodeContent?: string } };
+  const raw = data?.decodeContent ?? data?.data?.decodeContent;
+  if (typeof raw !== "string") return;
+  const rows = [...raw.matchAll(/^\[(\d+),\d+\](.*)$/gm)];
+  if (!rows.length) return;
+  let translated: unknown[] = [];
+  try {
+    const encoded = raw.match(/\[language:([^\]]+)\]/)?.[1];
+    if (encoded) {
+      const meta = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
+      const lines = meta.content.find((entry: {type:number}) => entry.type === 1)?.lyricContent;
+      if (Array.isArray(lines)) translated = lines;
+    }
+  } catch { /* Keep the timed original if the optional translation is damaged. */ }
+  const officialTranslations: Record<string,string> = Object.create(null);
+  const lyrics = rows.map(([, start, words], index) => {
+    const ms = Number(start);
+    const text = words.replace(/<\d+,\d+,-?\d+>/g, "").trim();
+    const line = translated[index];
+    const zh = Array.isArray(line) ? line.filter(x => typeof x === "string").join("").trim() : "";
+    if (text && zh && zh !== text) officialTranslations[text] = zh;
+    return "[" + Math.floor(ms / 60000) + ":" + ((ms % 60000) / 1000).toFixed(3).padStart(6,"0") + "]" + text;
+  }).join("\n");
+  if (parseListenLyrics(lyrics).length) return { lyrics, officialTranslations };
+}

@@ -1,3 +1,4 @@
+import { uuid } from "@/lib/uuid";
 import Dexie, { type Table } from "dexie";
 import { loadActiveAccountId } from "../account-client";
 import { scopeKey, splitListenInterval, type ListenScope, type ListenNote, type MusicTrack } from "./types";
@@ -24,7 +25,7 @@ class ListenDatabase extends Dexie {
   stats!: Table<Stats, string>;
   leases!: Table<{ id: string; owner: string; until: number }, string>;
   markers!: Table<{ id: string; at: number }, string>;
-  recommendations!: Table<{ id: string; tracks: MusicTrack[]; at: number }, string>;
+  recommendations!: Table<{ id: string; tracks: MusicTrack[]; reasons?: string[]; at: number }, string>;
   picks!: Table<{ id: string; track: MusicTrack; at: number }, string>;
   remotePlaylists!: Table<{ id: string; lists: import("./kugou").KugouPlaylist[]; at: number }, string>;
   translations!: Table<{ id: string; scope: string; original: string; lines: Record<string, string>; at: number }, string>;
@@ -92,7 +93,7 @@ export async function releaseLease(id: string, owner: string): Promise<void> {
   await listenDb.transaction("rw", listenDb.leases, async () => { if ((await listenDb.leases.get(id))?.owner === owner) await listenDb.leases.delete(id); });
 }
 export async function withListenLock<T>(id: string, fn: (guard: () => Promise<void>) => Promise<T>): Promise<T> {
-  const owner = crypto.randomUUID();
+  const owner = uuid();
   if (!await claimLease(id, owner, 240000)) throw new Error("音乐任务正在处理中，请稍后重试");
   let lost = false;
   const guard = async () => {

@@ -1,3 +1,4 @@
+import { secureAccountCookie } from "@/lib/server/account-auth";
 import { NextResponse } from "next/server";
 
 import {
@@ -111,7 +112,7 @@ export async function POST(request: Request) {
     response.cookies.set(ACCOUNT_SESSION_COOKIE, session.token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: secureAccountCookie(request),
       path: "/",
       maxAge: ACCOUNT_SESSION_MAX_AGE_SECONDS,
     });
@@ -119,7 +120,7 @@ export async function POST(request: Request) {
       response.cookies.set(ACCOUNT_GATE_COOKIE, gateCookie, {
         httpOnly: true,
         sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
+        secure: secureAccountCookie(request),
         path: "/",
         maxAge: ACCOUNT_SESSION_MAX_AGE_SECONDS,
       });

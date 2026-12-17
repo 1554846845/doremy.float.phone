@@ -5668,7 +5668,7 @@ export async function startMcpOAuth(server: McpServerConfig): Promise<{ success:
         const codeChallenge = await generateCodeChallenge(codeVerifier);
 
         // Step 6: Open authorization popup
-        const state = crypto.randomUUID();
+        const state = generateCodeVerifier();
         const authUrl = new URL(authEndpoint);
         authUrl.searchParams.set("response_type", "code");
         authUrl.searchParams.set("client_id", clientId);

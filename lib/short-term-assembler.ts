@@ -3,6 +3,7 @@
 // a unified timeline. Replaces the old ShortTermEvent IndexedDB approach.
 // Used by: memory-bank-page (UI display), memory-summarizer (summarization input).
 
+import { suppressNativeSummaries } from "./ebbingflow";
 import { getSystemInstructionPromptContent, isReadingDiscussMessage, isSystemInstructionMessage, loadChatSessions, loadChatMessages, resolveSessionCharacterId, type ChatMessage } from "./chat-storage";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { loadMomentPosts, loadMomentComments } from "./moments-storage";
@@ -1099,6 +1100,21 @@ function limitTimelineForApp<T>(entries: T[], appId: string, limits?: Record<str
     return limit ? entries.slice(-limit) : entries;
 }
 
+function withoutEventSummaries(entries: NativeTimelineEntry[]) {
+    // Time clusters are UI-only. Keep raw conversations and original app content.
+    return entries.filter(entry => {
+        switch (entry.sourceDetail) {
+            case "game":
+            case "custom_app_event":
+            case "photo_wall_creation":
+            case "life_shared_event":
+                return false;
+            default:
+                return true;
+        }
+    });
+}
+
 export function prepareShortTermContext(
     characterId: string,
     appId: string,
@@ -1145,6 +1161,7 @@ export function prepareShortTermContext(
         timeline = timeline.filter((entry) => entry.sourceApp !== "story");
     }
     const memConfig = loadMemoryConfig();
+    if (suppressNativeSummaries()) timeline = withoutEventSummaries(timeline);
     timeline = filterTimelineByAllowedSources(timeline, memConfig.shortTermAllowedSources);
     // 生活共同经历摘要不再作为独立 prompt 块；现场消息已经按 visibleTo 进入时间线。
     // 记忆库 UI 仍然通过 loadNativeTimeline 读取这部分数据。
@@ -1424,6 +1441,7 @@ export function prepareGroupShortTermContext(
     const memConfig = loadMemoryConfig();
     const allowed = memConfig.shortTermAllowedSources ?? {};
 
+    const skipSummaries = suppressNativeSummaries();
     for (const characterId of uniqueCharacterIds) {
         let timeline = loadNativeTimeline(characterId, {
             userName: options?.userName,
@@ -1432,6 +1450,7 @@ export function prepareGroupShortTermContext(
             timeAware,
             promptTimestampOptions: options?.promptTimestampOptions,
         });
+        if (skipSummaries) timeline = withoutEventSummaries(timeline);
         timeline = filterTimelineByAllowedSources(timeline, allowed);
         timeline = timeline.filter(entry => entry.sourceDetail !== "life_shared_event");
         timeline = limitTimelineForApp(timeline, "group_chat", memConfig.shortTermAppLimits as Record<string, unknown> | undefined);

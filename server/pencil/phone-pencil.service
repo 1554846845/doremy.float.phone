@@ -1,0 +1,22 @@
+[Unit]
+Description=Phone pencil-case renderer
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/phone-pencil
+Environment=PYTHONPATH=/opt/phone-pencil/deps:/opt/phone-pencil/crayon:/opt/phone-pencil/penwash OPENBLAS_NUM_THREADS=1
+ExecStart=/usr/bin/python3 -B draw.py
+DynamicUser=yes
+Restart=on-failure
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=400M
+CPUQuota=100%
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
