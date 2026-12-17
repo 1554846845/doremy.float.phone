@@ -35,10 +35,20 @@ export function CloudProactiveSettings() {
     finally { setBusy(false); }
   };
   const stop = async () => {
-    setBusy(true);
-    try { await cloudProactiveFetch('stop',{ method:'POST' }); const next = {...config,enabled:false}; saveCloudProactive(next); setConfig(next); setNote('已停止后台主动联系'); }
-    catch { setNote('后台未确认停止，请保持网络后重试，或在服务器暂停调度'); }
-    finally { setBusy(false); }
+    const next = { ...config, enabled: false };
+    saveCloudProactive(next);
+    setConfig(next);
+    setPushInfo(null);
+    setStatus('');
+    const pending = '本机已停用，设置已解锁。正在通知旧后台…';
+    setNote(pending);
+    // A late response must not overwrite feedback from a new connection.
+    try {
+      await cloudProactiveFetch('stop', { method: 'POST' }, config);
+      setNote(note => note === pending ? '后台已确认停止，设置已解锁。' : note);
+    } catch {
+      setNote(note => note === pending ? '本机已停用，设置已解锁。旧后台未确认停止，仍可能发送消息，请在旧服务器上暂停调度。' : note);
+    }
   };
   const inputStyle = { width: '100%', padding: 10, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--background)', color: 'inherit' };
   return <div style={{display:'grid',gap:16,padding:16}}>
